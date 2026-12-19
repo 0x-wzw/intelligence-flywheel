@@ -17,7 +17,11 @@ from typing import List, Dict, Optional
 
 import numpy as np
 
-VAULT = Path.home() / "Documents/Obsidian Vault"
+from vault_mcp_path import VaultPath
+
+VAULT = VaultPath("/Users/admin/Documents/Obsidian Vault")
+# FS exception: pickle index + checkpoint are derived search state under
+# ~/.hermes, not vault markdown/JSON; kept on the filesystem.
 INDEX_DIR = Path.home() / ".hermes/vault-index"
 INDEX_FILE = INDEX_DIR / "auto_index.pkl"
 CHECK_FILE = INDEX_DIR / "auto_checkpoint.json"
@@ -35,7 +39,7 @@ PIN_CHARS = 1200  # per-doc truncation to bound token cost
 
 
 def _pinned_context() -> str:
-    """Read the pinned docs straight from disk (no index needed) and format them
+    """Read the pinned docs via MCP (no index needed) and format them
     as the priority block that leads every retrieval."""
     blocks = []
     for p in PINNED_DOCS:
@@ -53,6 +57,7 @@ def _pinned_context() -> str:
     return "### Priority Context (always read first)\n\n" + "\n\n---\n\n".join(blocks)
 
 # Ensure the scripts directory is in path for imports
+# FS exception: local script dir for imports, not vault I/O.
 sys.path.insert(0, str(Path(__file__).parent))
 
 # The index is rebuilt daily by the `vault-semantic-index` cron job. Anything

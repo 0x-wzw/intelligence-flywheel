@@ -22,7 +22,10 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Optional, List, Dict, Any, Tuple
 
-VAULT_PATH = Path("/Users/admin/Documents/Obsidian Vault")
+from vault_mcp_path import VaultPath
+
+# Vault I/O goes through the Obsidian MCP server (not direct filesystem paths).
+VAULT_PATH = VaultPath("/Users/admin/Documents/Obsidian Vault")
 OUTPUT_DIR = VAULT_PATH / "System"            # where the intelligence health JSONs live
 # Generated reports live apart from authored notes: they were being indexed,
 # embedded and counted as orphans alongside hand-written material.

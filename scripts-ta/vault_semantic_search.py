@@ -21,9 +21,12 @@ from typing import List, Dict, Tuple
 
 import numpy as np
 
+from vault_mcp_path import VaultPath
+
 # ── Configuration ────────────────────────────────────────────────────
 
-VAULT_PATH = Path.home() / "Documents/Obsidian Vault"
+VAULT_PATH = VaultPath()  # vault root; all vault reads go through MCP
+# FS exception: INDEX_DIR holds pickle/embedding caches on local disk.
 INDEX_DIR = Path.home() / ".hermes/vault-index"
 INDEX_FILE = INDEX_DIR / "vault_index.pkl"
 META_FILE = INDEX_DIR / "vault_meta.json"
@@ -87,7 +90,7 @@ def clean_markdown(text: str) -> str:
 
 # ── Indexing ───────────────────────────────────────────────────────────
 
-def get_indexable_files() -> List[Path]:
+def get_indexable_files() -> List[VaultPath]:
     """Get priority files from vault."""
     files = []
     
@@ -166,7 +169,7 @@ def build_index():
     
     print(f"\n✅ Indexed {len(documents)} chunks from {len(file_meta)} files")
     
-    # Save
+    # Save — FS exception: pickle embedding cache and its JSON meta are local.
     print(f"💾 Saving...")
     with open(INDEX_FILE, 'wb') as f:
         pickle.dump(documents, f)

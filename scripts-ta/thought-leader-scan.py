@@ -26,6 +26,7 @@ if _SCRIPTS_DIR not in sys.path:
 from hermes_feeds import (
     CYCLE,
     authorship_tag,
+    frontmatter_block,
     SeenStore,
     classify_status,
     fetch_rss as _fetch_rss,
@@ -35,7 +36,9 @@ from hermes_feeds import (
 )
 
 # ── Config ─────────────────────────────────────────────────────────────
-VAULT_PATH = Path("/Users/admin/Documents/Obsidian Vault")
+from vault_mcp_path import VaultPath
+
+VAULT_PATH = VaultPath("/Users/admin/Documents/Obsidian Vault")
 OUTPUT_DIR = VAULT_PATH / "Knowledge" / "00-Raw" / "thought-leaders"
 CONFIG_FILE = Path.home() / ".hermes" / "thought-leaders.json"
 SEEN_FILE = Path.home() / ".hermes" / "thought-leaders-seen.json"
@@ -291,6 +294,19 @@ FALLBACK_GENERAL_RSS_FEEDS = {
         "https://www.csis.org/analysis/rss",
         "https://www.rand.org/blog/rss",
         "https://www.imf.org/en/news/rss",
+    ],
+    "security_threat_intel": [
+        "https://feeds.feedburner.com/threatintelligence/pvexyqv7v0v",
+        "https://www.cisa.gov/cybersecurity-advisories/all.xml",
+        "https://www.us-cert.gov/ncas/current-activity.xml",
+        "https://therecord.media/feed",
+        "https://www.darkreading.com/rss.xml",
+        "https://www.crowdstrike.com/blog/feed/",
+        "https://unit42.paloaltonetworks.com/feed/",
+        "https://www.rapid7.com/blog/rss/",
+        "https://www.helpnetsecurity.com/feed/",
+        "https://www.recordedfuture.com/feed",
+        "https://krebsonsecurity.com/feed/",
     ],
     "newsletters": [
         "https://platformer.substack.com/feed",
@@ -691,7 +707,15 @@ def main():
     report = generate_report(leader_scans, general_scans)
 
     output_file = OUTPUT_DIR / f"{datetime.now().strftime('%Y-%m-%d')}-thought-leader-scan.md"
-    output_file.write_text(report)
+    # Schema v2 at write time: a bare report body leaves no_frontmatter drift
+    # and the daily lint can only catch it a week later.
+    output_file.write_text(
+        frontmatter_block(
+            title="Thought leader scan " + datetime.now().strftime("%Y-%m-%d"),
+            tags=["thought-leaders", "intelligence", "raw"],
+            note_type="raw", status="unprocessed", domain="knowledge",
+        ) + report
+    )
 
     # Commit the dedup store ONLY after the report is safely on disk. Saving it
     # earlier means a crash during report generation marks items as seen that

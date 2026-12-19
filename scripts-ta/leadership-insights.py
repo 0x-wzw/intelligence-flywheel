@@ -12,9 +12,11 @@ if _SCRIPTS_DIR not in sys.path: sys.path.insert(0, _SCRIPTS_DIR)
 from dedup import SeenUrls
 from headless_fetcher import fetch_leadership_headless, fetch_academic_headless
 
-VAULT_DIR = os.path.expanduser("~/Documents/Obsidian Vault")
-OUTPUT_DIR = os.path.join(VAULT_DIR, "Knowledge", "00-Raw", "leadership")
-HEALTH_LOG = os.path.join(VAULT_DIR, "System", "leadership-insights-health.json")
+from vault_mcp_path import VaultPath
+
+VAULT_DIR = VaultPath("/Users/admin/Documents/Obsidian Vault")
+OUTPUT_DIR = VAULT_DIR / "Knowledge" / "00-Raw" / "leadership"
+HEALTH_LOG = VAULT_DIR / "System" / "leadership-insights-health.json"
 from hermes_feeds import frontmatter_block  # Schema v2 frontmatter, one definition
 
 def _frontmatter():
@@ -58,9 +60,9 @@ def build_report():
     return r, new_items, consulting, academic
 
 def save_local(report):
-    os.makedirs(OUTPUT_DIR, exist_ok=True)
-    p = os.path.join(OUTPUT_DIR, f"leadership-insights-{datetime.now().strftime('%Y-%m-%d')}.md")
-    with open(p, "w") as f: f.write(_frontmatter() + report)
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    p = OUTPUT_DIR / f"leadership-insights-{datetime.now().strftime('%Y-%m-%d')}.md"
+    p.write_text(_frontmatter() + report)
     return f"Saved locally: {p}"
 
 def main():
@@ -69,8 +71,8 @@ def main():
     result = save_local(report)
     
     health = {"timestamp":datetime.now().isoformat(),"total_articles":total,"consulting":len(consulting),"academic":len(academic),"result":result}
-    os.makedirs(os.path.dirname(HEALTH_LOG), exist_ok=True)
-    with open(HEALTH_LOG, "w") as f: json.dump(health, f, indent=2)
+    HEALTH_LOG.parent.mkdir(parents=True, exist_ok=True)
+    HEALTH_LOG.write_text(json.dumps(health, indent=2))
     
     log_dir = os.path.expanduser("~/.hermes/logs"); os.makedirs(log_dir, exist_ok=True)
     with open(os.path.join(log_dir, "leadership-insights.log"), "a") as f:

@@ -19,7 +19,11 @@ from pathlib import Path
 
 import fitz  # PyMuPDF — present in system python 3.9, no install needed
 
+# FS exception: SRC holds binary PDFs only. PyMuPDF and byte-level hashing need
+# real filesystem paths; Obsidian's MCP endpoint serves text, not PDF bytes.
 SRC = Path("/Users/admin/Documents/Obsidian Vault/Knowledge/00-Raw/University of Strathclyde MBA")
+# FS exception: staging output is outside the vault (~/.hermes_rag), so none of
+# this is vault I/O — the overnight embed job reads only this unprotected dir.
 OUT = Path("/Users/admin/.hermes_rag/extracted/mba")
 MANIFEST = Path("/Users/admin/.hermes_rag/extracted/mba-manifest.json")
 
@@ -58,6 +62,7 @@ def main() -> None:
 
     for i, p in enumerate(pdfs, 1):
         try:
+            # FS exception: binary PDF read for SHA-256 dedup hashing.
             raw = Path(p).read_bytes()
         except OSError as e:
             stats["error"] += 1
@@ -69,6 +74,7 @@ def main() -> None:
         seen[h] = p
 
         try:
+            # FS exception: binary PDF opened by PyMuPDF on a real path.
             doc = fitz.open(p)
             text = "".join(page.get_text() for page in doc)
             pages = doc.page_count
@@ -99,6 +105,7 @@ def main() -> None:
         if dest.exists():
             dest = OUT / f"{flat}-{h[:8]}.txt"
         header = f"# Source: Knowledge/00-Raw/University of Strathclyde MBA/{rel}\n\n"
+        # FS exception: staged text output lives outside the vault.
         dest.write_text(header + text, encoding="utf-8")
 
         stats["written"] += 1
@@ -111,6 +118,7 @@ def main() -> None:
                   f"({time.time()-t0:.0f}s)", flush=True)
 
     manifest.sort(key=lambda m: (m["priority"], -m["chars"]))
+    # FS exception: manifest JSON is in the non-vault staging dir.
     MANIFEST.write_text(json.dumps({"stats": stats, "files": manifest}, indent=1),
                         encoding="utf-8")
 

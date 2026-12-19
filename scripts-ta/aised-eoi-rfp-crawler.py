@@ -25,9 +25,11 @@ if _SCRIPTS_DIR not in sys.path:
 from dedup import SeenUrls
 
 # ── Config ────────────────────────────────────────────────────────────
-VAULT_DIR = os.path.expanduser("~/Documents/Obsidian Vault")
-TRENDS_DIR = os.path.join(VAULT_DIR, "Knowledge", "00-Raw", "trends")
-HEALTH_LOG = os.path.join(VAULT_DIR, "System", "aised-eoi-rfp-health.json")
+from vault_mcp_path import VaultPath
+
+VAULT_DIR = VaultPath("/Users/admin/Documents/Obsidian Vault")
+TRENDS_DIR = VAULT_DIR / "Knowledge" / "00-Raw" / "trends"
+HEALTH_LOG = VAULT_DIR / "System" / "aised-eoi-rfp-health.json"
 
 # Target organizations grouped by category
 QUERIES = {
@@ -227,11 +229,10 @@ def _frontmatter():
 
 def save_local(report):
     """Save report to local markdown file."""
-    os.makedirs(TRENDS_DIR, exist_ok=True)
+    TRENDS_DIR.mkdir(parents=True, exist_ok=True)
     today = datetime.now().strftime("%Y-%m-%d")
-    path = os.path.join(TRENDS_DIR, f"aised-eoi-rfp-{today}.md")
-    with open(path, "w") as f:
-        f.write(_frontmatter() + report)
+    path = TRENDS_DIR / f"aised-eoi-rfp-{today}.md"
+    path.write_text(_frontmatter() + report)
     return f"✅ Saved locally: {path}"
 
 
@@ -249,9 +250,8 @@ def main():
         "categories": {k: len(v) for k, v in all_data.items()},
         "result": result,
     }
-    os.makedirs(os.path.dirname(HEALTH_LOG), exist_ok=True)
-    with open(HEALTH_LOG, "w") as f:
-        json.dump(health, f, indent=2)
+    HEALTH_LOG.parent.mkdir(parents=True, exist_ok=True)
+    HEALTH_LOG.write_text(json.dumps(health, indent=2))
 
     # Print summary for Telegram
     print(f"🌍 AISED / UNESCO EE Net — EOI & RFP Scan — {datetime.now().strftime('%Y-%m-%d %H:%M')}")

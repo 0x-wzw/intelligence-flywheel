@@ -24,15 +24,17 @@ import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
+from typing import Optional
 
+# FS exception: cron watchers must work when the Obsidian MCP upstream is down.
 HOME = Path.home()
-VAULT = HOME / "Documents" / "Obsidian Vault"
+VAULT = Path(HOME / "Documents" / "Obsidian Vault")
 HEALTH = VAULT / "System" / "schema-lint-health.json"
 TREND = VAULT / "System" / "schema-trend.log"
 DELTA = VAULT / "System" / "schema-delta.json"
-# Weekly-specific snapshot. NOT .schema-lint-health-prev.json — that path is
-# owned by vault-learn.py (daily, different {"summary": ...} format).
-PREV = VAULT / "System" / ".schema-weekly-health-prev.json"
+# Weekly-specific snapshot. Dotfiles are invisible to the MCP endpoint, so this
+# snapshot uses a visible name; vault-learn.py owns the separate daily snapshot.
+PREV = VAULT / "System" / "schema-weekly-health-prev.json"
 BASELINE_FILE = VAULT / "System" / "schema-baseline.json"
 DEFAULT_BASELINE = 78.2  # 2026-09-02 agent baseline
 
@@ -51,13 +53,13 @@ COUNT_METRICS = ["total_files", "compliant", "no_frontmatter",
                  "missing_required", "type_path_mismatch"]
 
 
-def run_lint() -> dict | None:
+def run_lint() -> Optional[dict]:
     """Run the authoritative lint; it writes System/schema-lint-health.json."""
     script = next((s for s in LINT_CANDIDATES if s.exists()), None)
     if not script:
         print("vault-schema-lint.py not found")
         return None
-    r = subprocess.run([sys.executable, str(script)],
+    r = subprocess.run(["/usr/bin/python3", str(script)],
                        capture_output=True, text=True, timeout=900)
     try:
         return json.loads(HEALTH.read_text())
@@ -86,7 +88,7 @@ def save_baseline(v: float) -> None:
         pass
 
 
-def write_delta(cur: dict, prev: dict | None) -> dict:
+def write_delta(cur: dict, prev: Optional[dict]) -> dict:
     """Build the pre-computed delta table that LLM brief jobs quote verbatim.
 
     prev is the previous run's raw lint health (snapshot taken last run);
@@ -114,9 +116,7 @@ def write_delta(cur: dict, prev: dict | None) -> dict:
         "metrics": metrics,
         "source": "schema-weekly-check.py (deterministic — quote verbatim, do not recompute)",
     }
-    tmp = DELTA.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(table, indent=2) + "\n")
-    tmp.replace(DELTA)
+    DELTA.write_text(json.dumps(table, indent=2) + "\n")
     return table
 
 
@@ -161,7 +161,7 @@ def main() -> int:
         pass
 
     try:
-        with TREND.open("a") as f:
+        with TREND.open("a", encoding="utf-8") as f:
             f.write(f"{today} compliance={pct} baseline={base} "
                     f"delta={delta:+.1f} verdict={verdict} "
                     f"files={s.get('total_files', '-')} "

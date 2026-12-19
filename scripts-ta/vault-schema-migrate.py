@@ -26,9 +26,11 @@ import argparse
 import re
 import sys
 from collections import Counter
-from pathlib import Path
 
-VAULT = Path("/Users/admin/Documents/Obsidian Vault")
+from vault_mcp import VaultMCPError
+from vault_mcp_path import VaultPath
+
+VAULT = VaultPath()  # vault root; all vault I/O goes through the MCP bridge
 
 EXCLUDE_DIRS = {".obsidian", ".trash", ".git", ".smart-env", "node_modules",
                 ".obliviarch", "System/Backups", "System/_generated",
@@ -156,7 +158,7 @@ DATE_RE = re.compile(r"(\d{4}-\d{2}-\d{2})")
 
 
 def excluded(rel: str) -> bool:
-    parts = Path(rel).parts
+    parts = VaultPath(rel).parts
     if any(p.startswith(".") for p in parts):
         return True
     for i in range(1, len(parts)):
@@ -296,9 +298,9 @@ def migrate(rel, text, phases, stats):
     if 3 in phases and not any(rel.startswith(p) for p in NO_INJECT):
         if not get_key(fm_lines, "type"):
             t = longest_prefix(rel, TYPE_BY_PREFIX)
-            if Path(rel).name.startswith("_index") or Path(rel).name == "README.md":
+            if VaultPath(rel).name.startswith("_index") or VaultPath(rel).name == "README.md":
                 t = "index"
-            elif "MOC" in Path(rel).name:
+            elif "MOC" in VaultPath(rel).name:
                 t = "moc"
             if t:
                 fm_lines = set_key(fm_lines, "type", t)
@@ -427,7 +429,7 @@ def main():
             continue
         try:
             text = p.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
+        except (OSError, UnicodeDecodeError, VaultMCPError):
             continue
         new, changed = migrate(rel, text, phases, stats)
         if changed:

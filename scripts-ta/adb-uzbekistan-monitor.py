@@ -34,7 +34,9 @@ if _SCRIPTS_DIR not in sys.path:
 from hermes_feeds import frontmatter_block, write_health
 from dedup import SeenUrls
 
-VAULT = Path("/Users/admin/Documents/Obsidian Vault")
+from vault_mcp_path import VaultPath
+
+VAULT = VaultPath("/Users/admin/Documents/Obsidian Vault")
 RAW = VAULT / "Knowledge" / "00-Raw"
 HEALTH_NAME = "adb-central-asia-monitor"
 
@@ -83,10 +85,12 @@ def _firecrawl_key():
     return ""
 
 
+from firecrawl_credit_gate import check, credits_available, reason as fc_reason
+
 def _render_tenders(url: str) -> str:
-    """Render the ADB tenders page via Firecrawl (JS wait) and return raw HTML."""
+    """Render the ADB tenders page via Firecrawl v2 (JS wait) and return raw HTML."""
     key = _firecrawl_key()
-    if not key:
+    if not key or not credits_available():
         return ""
     payload = json.dumps({
         "url": url,
@@ -94,7 +98,7 @@ def _render_tenders(url: str) -> str:
         "actions": [{"type": "wait", "milliseconds": 8000}],
     }).encode()
     req = urllib.request.Request(
-        "https://api.firecrawl.dev/v1/scrape",
+        "https://api.firecrawl.dev/v2/scrape",
         data=payload,
         headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"},
         method="POST",
@@ -214,10 +218,20 @@ def main() -> int:
         all_results.extend(results)
 
     if not all_results:
-        print("  🔴 Failed to render any ADB tenders page (Firecrawl unavailable/error)")
+        gate = check()
+        if not gate["ok"]:
+            print(f"  ⏸ Firecrawl unavailable: {gate['reason']} (reset {gate['reset'] or 'unknown'})")
+            write_health(HEALTH_NAME, {
+                "status": "credits-exhausted" if gate["reason"] == "insufficient_credits" else "skipped",
+                "error": gate["reason"],
+                "reset": gate["reset"],
+                "new": 0,
+            })
+            return 0
+        print("  🔴 Firecrawl available but no ADB tenders parsed")
         write_health(HEALTH_NAME, {
             "status": "all-feeds-failed",
-            "error": "firecrawl render failed",
+            "error": "no results parsed from rendered pages",
             "new": 0,
         })
         return 1

@@ -25,12 +25,13 @@ import urllib.request
 from datetime import datetime
 from pathlib import Path
 
+from vault_mcp_path import VaultPath
+
 ILMU_KEY = os.environ.get("ILMU_API_KEY", "")
 ILMU_BASE_URL = "https://api.ilmu.ai/v1"
 ILMU_MODEL = os.environ.get("ILMU_SYNTH_MODEL", "ilmu-glm-5.3-flash")
 
-VAULT_DIR = os.path.expanduser("~/Documents/Obsidian Vault")
-TRENDS_DIR = os.path.join(VAULT_DIR, "Knowledge", "00-Raw", "trends")
+TRENDS_DIR = VaultPath("/Users/admin/Documents/Obsidian Vault") / "Knowledge" / "00-Raw" / "trends"
 
 
 def _load_env():
@@ -100,16 +101,16 @@ def _read_recent_reports(glob_pattern: str, fallback_stem: str = "", max_files: 
 
     Returns a compact block of prior-day headlines for context.
     """
-    if not os.path.isdir(TRENDS_DIR):
+    if not TRENDS_DIR.is_dir():
         return ""
     try:
-        files = list(Path(TRENDS_DIR).glob(glob_pattern))
+        files = list(TRENDS_DIR.glob(glob_pattern))
     except Exception:
         files = []
     # Include today's fallback file too if it exists
     if fallback_stem:
         try:
-            fb = Path(TRENDS_DIR) / (fallback_stem + "-" + datetime.now().strftime("%Y-%m-%d") + ".md")
+            fb = TRENDS_DIR / (fallback_stem + "-" + datetime.now().strftime("%Y-%m-%d") + ".md")
             if fb.exists():
                 files.append(fb)
         except Exception:

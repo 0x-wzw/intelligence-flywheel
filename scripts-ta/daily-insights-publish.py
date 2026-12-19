@@ -20,11 +20,13 @@ import urllib.request
 import feedparser
 from datetime import datetime, timedelta
 
+from vault_mcp_path import VaultPath
+
 # ── Config ────────────────────────────────────────────────────────────
 CF_ACCOUNT_ID = "fcd22318e9db7ef66952e112114cd8ae"
 CF_KV_ID = "07079ee6e9d44315b117d966fb9f8477"
-VAULT_DIR = os.path.expanduser("~/Documents/Obsidian Vault")
-HEALTH_LOG = os.path.join(VAULT_DIR, "System", "daily-insights-publish.json")
+VAULT_DIR = VaultPath("/Users/admin/Documents/Obsidian Vault")
+HEALTH_LOG = VAULT_DIR / "System" / "daily-insights-publish.json"
 
 
 def _load_env_file(path=os.path.expanduser("~/.hermes/.env")):
@@ -76,6 +78,7 @@ def _resolve_cf_token():
 CF_API_TOKEN, CF_TOKEN_SOURCE = _resolve_cf_token()
 
 
+# FS exception: Cloudflare KV and RSS/arXiv fetches are network ops, not vault I/O.
 def kv_get(key):
     """Get a value from Cloudflare KV."""
     url = f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}/storage/kv/namespaces/{CF_KV_ID}/values/{key}"
@@ -509,9 +512,7 @@ def main():
         "total_skipped": skipped,
         "categories": {c["name"]: len(c["articles"]) for c in insights["categories"]},
     }
-    os.makedirs(os.path.dirname(HEALTH_LOG), exist_ok=True)
-    with open(HEALTH_LOG, "w") as f:
-        json.dump(health, f, indent=2)
+    HEALTH_LOG.write_text(json.dumps(health, indent=2))
 
     # 5. Print summary for Telegram
     print(f"\n📰 Daily Market Intelligence — {today}")

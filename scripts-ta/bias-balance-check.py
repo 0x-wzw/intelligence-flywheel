@@ -38,8 +38,9 @@ from bias_taxonomy import (
     classify_topics,
 )
 from hermes_feeds import CYCLE, frontmatter_block, parse_frontmatter, write_health
+from vault_mcp_path import VaultPath
 
-VAULT_PATH = Path("/Users/admin/Documents/Obsidian Vault")
+VAULT_PATH = VaultPath("/Users/admin/Documents/Obsidian Vault")
 RAW_DIR = VAULT_PATH / "Knowledge" / "00-Raw"
 OUTPUT_DIR = VAULT_PATH / "Knowledge" / "20-Reports"
 
@@ -51,10 +52,10 @@ SCAN_SUBDIRS = ["thought-leaders", "research", "policy", "trends", "podcasts"]
 URL_RE = re.compile(r"https?://[^\s\)\]\|>\"']+")
 
 
-def recent_captures(days: int = LOOKBACK_DAYS) -> List[Path]:
+def recent_captures(days: int = LOOKBACK_DAYS) -> List[VaultPath]:
     """Every markdown capture modified within the window."""
     cutoff = datetime.now() - timedelta(days=days)
-    files: List[Path] = []
+    files: List[VaultPath] = []
 
     candidates = list(RAW_DIR.glob("*.md"))
     for sub in SCAN_SUBDIRS:

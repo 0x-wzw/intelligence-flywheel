@@ -9,6 +9,8 @@ from pathlib import Path
 from fpdf import FPDF
 import re
 
+from vault_mcp_path import VaultPath
+
 def normalize(text):
     result = []
     for char in text:
@@ -320,7 +322,7 @@ class DiplomaticPDF(FPDF):
 
 
 def md_to_pdf(input_path, output_path):
-    text = Path(input_path).read_text()
+    text = VaultPath(input_path).read_text()  # visible vault markdown via MCP
     text = re.sub(r'^---\n.*?\n---\n', '', text, flags=re.DOTALL, count=1)
     text = normalize(text)
     
@@ -400,7 +402,9 @@ def md_to_pdf(input_path, output_path):
         
         i += 1
     
+    # FS exception: PDF is a binary artifact; fpdf writes it directly to disk.
     pdf.output(str(output_path))
+    # FS exception: stat on the binary PDF output file (not MCP text I/O).
     size_kb = output_path.stat().st_size / 1024
     print(f"✅ PDF saved: {output_path}")
     print(f"   Pages: {pdf.page_no()}")

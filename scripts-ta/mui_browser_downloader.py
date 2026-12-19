@@ -22,7 +22,10 @@ from typing import Optional, List, Dict, Any
 
 # ── Configuration ────────────────────────────────────────────────────────
 
+# FS exception: the vault destination holds binary annual-report PDFs; browser
+# downloads and shutil.move require real filesystem paths, not MCP text I/O.
 VAULT = Path.home() / "Documents/Obsidian Vault/01-Investment Research"
+# FS exception: browser download cache lives outside the vault.
 DOWNLOAD_DIR = Path.home() / "Downloads" / "MUI_AR"
 
 COMPANIES = {
@@ -157,10 +160,12 @@ def download_via_browser(driver: webdriver.Chrome, company: str, year: str, ann_
         part = f"_Part{i+1:02d}" if len(bursa_links) > 1 else ""
         filename = f"{comp['short']}_AR{year}{part}.pdf"
         
+        # FS exception: directory for binary PDF downloads (not vault text).
         vault_dir = VAULT / f"{company}-Group" / "Annual-Reports" / year
         vault_dir.mkdir(parents=True, exist_ok=True)
         vault_file = vault_dir / filename
         
+        # FS exception: existence check on a binary PDF download target.
         if vault_file.exists():
             print(f"  ⏭ {filename} already in vault")
             saved_files.append(vault_file)
@@ -184,7 +189,9 @@ def download_via_browser(driver: webdriver.Chrome, company: str, year: str, ann_
         
         if downloaded and downloaded.stat().st_size > 1000:
             # Move to vault
+            # FS exception: move a downloaded binary PDF into the vault.
             shutil.move(str(downloaded), str(vault_file))
+            # FS exception: stat on the binary PDF, not MCP text I/O.
             print(f"  ✅ Saved: {filename} ({vault_file.stat().st_size/1024:.0f} KB)")
             saved_files.append(vault_file)
         else:

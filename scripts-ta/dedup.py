@@ -26,9 +26,11 @@ import urllib.parse
 from datetime import datetime, timedelta, timezone
 from difflib import SequenceMatcher
 
+from vault_mcp_path import VaultPath
+
 DATA_DIR = os.path.expanduser("~/.hermes/data")
 SEEN_FILE = os.path.join(DATA_DIR, "seen-urls.json")
-VAULT_TRENDS_DIR = os.path.expanduser("~/Documents/Obsidian Vault/Knowledge/00-Raw/trends")
+VAULT_TRENDS_DIR = VaultPath("/Users/admin/Documents/Obsidian Vault") / "Knowledge" / "00-Raw" / "trends"
 MAX_AGE_DAYS = 7
 TITLE_SIMILARITY_THRESHOLD = 0.92  # 92% similarity = same article (tightened to avoid false positives)
 WORD_OVERLAP_THRESHOLD = 0.70  # 70% word overlap = same article
@@ -155,16 +157,14 @@ def _scan_vault_for_urls():
     vault_urls = set()
     vault_title_words = []
     
-    if not os.path.isdir(VAULT_TRENDS_DIR):
+    if not VAULT_TRENDS_DIR.is_dir():
         return vault_urls, vault_title_words
-
-    for fname in os.listdir(VAULT_TRENDS_DIR):
-        if not fname.endswith(".md"):
+    
+    for fpath in VAULT_TRENDS_DIR.iterdir():
+        if not fpath.name.endswith(".md"):
             continue
-        fpath = os.path.join(VAULT_TRENDS_DIR, fname)
         try:
-            with open(fpath) as f:
-                content = f.read()
+            content = fpath.read_text()
             # Extract markdown links: [title](url)
             links = re.findall(r'\[([^\]]+)\]\((https?://[^\s)]+)\)', content)
             for title, url in links:
@@ -173,7 +173,7 @@ def _scan_vault_for_urls():
                 words = _title_fingerprint(title)
                 if words and words not in vault_title_words:
                     vault_title_words.append(words)
-        except (OSError, UnicodeDecodeError):
+        except Exception:
             continue
 
     return vault_urls, vault_title_words

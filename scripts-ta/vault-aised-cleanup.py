@@ -28,10 +28,13 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import sys
 
-DEFAULT_VAULT = "/Users/admin/Documents/Obsidian Vault"
+from vault_mcp import VAULT_ROOT
+from vault_mcp_path import VaultPath, client
+
+DEFAULT_VAULT_STR = "/Users/admin/Documents/Obsidian Vault"
+DEFAULT_VAULT = VaultPath(DEFAULT_VAULT_STR)
 AUDIT_LOG = os.path.expanduser("~/.hermes/logs/aised-cleanup.log")
 
 AISED_TITLE_RE = re.compile(
@@ -41,8 +44,10 @@ AISED_TITLE_RE = re.compile(
 
 
 def md5(path):
+    # FS exception: hashlib needs raw file bytes; the Obsidian MCP bridge
+    # exposes text content only, so binary equivalence checks stay on disk.
     h = hashlib.md5()
-    with open(path, "rb") as fh:
+    with open(VAULT_ROOT / str(path), "rb") as fh:
         h.update(fh.read())
     return h.hexdigest()
 
@@ -67,27 +72,22 @@ def frontmatter_block(text):
     return m.group(1), m.group(0)
 
 
-def list_md(directory, recursive=False):
+def list_md(directory: VaultPath, recursive=False):
     out = []
-    if not os.path.isdir(directory):
+    if not directory.is_dir():
         return out
     if recursive:
-        for root, _dirs, files in os.walk(directory):
-            for f in files:
-                if f.endswith(".md"):
-                    out.append(os.path.join(root, f))
+        out.extend(p for p in directory.rglob("*.md") if p.is_file())
     else:
-        for f in os.listdir(directory):
-            p = os.path.join(directory, f)
-            if f.endswith(".md") and os.path.isfile(p):
-                out.append(p)
+        out.extend(p for p in directory.iterdir()
+                   if p.name.endswith(".md") and p.is_file())
     return out
 
 
-def run(vault, apply):
-    inbox = os.path.join(vault, "Inbox", "Notion")
-    aised = os.path.join(vault, "Work", "AISED")
-    os.makedirs(aised, exist_ok=True)
+def run(vault: VaultPath, apply):
+    inbox = vault / "Inbox" / "Notion"
+    aised = vault / "Work" / "AISED"
+    aised.mkdir(parents=True, exist_ok=True)
 
     report = {"deduped": [], "tagged": [], "moved": [], "anomalies": []}
 
@@ -98,19 +98,19 @@ def run(vault, apply):
     for _h, paths in groups.items():
         if len(paths) < 2:
             continue
-        keep = sorted(paths, key=lambda p: readability_score(os.path.basename(p)), reverse=True)[0]
+        keep = sorted(paths, key=lambda p: readability_score(p.name), reverse=True)[0]
         for p in paths:
             if p == keep:
                 continue
-            report["deduped"].append(os.path.basename(p))
+            report["deduped"].append(p.name)
             if apply:
-                os.remove(p)
+                client().delete(str(p))
 
     # ---- 2. Tag AISED docs (inbox + top-level root) ---------------------------
     for p in list_md(inbox) + list_md(vault):
         try:
-            text = open(p, encoding="utf-8").read()
-        except (OSError, UnicodeDecodeError):
+            text = p.read_text(encoding="utf-8")
+        except Exception:
             continue
         fm, full = frontmatter_block(text)
         if fm is None or not AISED_TITLE_RE.search(fm):
@@ -120,35 +120,33 @@ def run(vault, apply):
         new_fm = re.sub(r"(title:.*\n)", r"\1project: aised\n", fm, count=1)
         if new_fm == fm:                       # no title line — prepend
             new_fm = "project: aised\n" + fm
-        report["tagged"].append(os.path.basename(p))
+        report["tagged"].append(p.name)
         if apply:
-            open(p, "w", encoding="utf-8").write(
-                text.replace(full, "---\n" + new_fm + "---\n", 1)
-            )
+            p.write_text(text.replace(full, "---\n" + new_fm + "---\n", 1))
 
     # ---- 3. Cross-folder dedupe (inbox byte-identical to a filed AISED doc) ---
     aised_hashes = {md5(p) for p in list_md(aised)}
     for p in list_md(inbox):
         if md5(p) in aised_hashes:
-            report["deduped"].append(os.path.basename(p) + " (==Work/AISED)")
+            report["deduped"].append(p.name + " (==Work/AISED)")
             if apply:
-                os.remove(p)
+                client().delete(str(p))
 
     # ---- 4. Move project:aised docs into Work/AISED ---------------------------
     for p in list_md(inbox) + list_md(vault):
         try:
-            head = open(p, encoding="utf-8").read(400)
-        except (OSError, UnicodeDecodeError):
+            head = p.read_text(encoding="utf-8")[:400]
+        except Exception:
             continue
         if not re.search(r"^project: aised", head, re.M):
             continue
-        base = os.path.basename(p)
-        target = os.path.join(aised, base)
-        if os.path.exists(target):
+        base = p.name
+        target = aised / base
+        if target.exists():
             if md5(p) == md5(target):
                 report["deduped"].append(base + " (dup of filed)")
                 if apply:
-                    os.remove(p)
+                    client().delete(str(p))
             else:
                 report["anomalies"].append(
                     "COLLISION: %s differs from Work/AISED copy — left in place for review" % base
@@ -156,7 +154,7 @@ def run(vault, apply):
             continue
         report["moved"].append(base)
         if apply:
-            shutil.move(p, target)
+            client().move(str(p), str(target))
 
     return report
 
@@ -176,15 +174,16 @@ def summarize(report):
 
 def main():
     ap = argparse.ArgumentParser(description="Deterministic AISED vault cleanup.")
-    ap.add_argument("--vault-path", default=DEFAULT_VAULT)
+    ap.add_argument("--vault-path", default=DEFAULT_VAULT_STR)
     ap.add_argument("--apply", action="store_true", help="perform changes (default: dry-run)")
     ap.add_argument("--json", action="store_true", help="emit machine-readable JSON")
     args = ap.parse_args()
 
-    if not os.path.isdir(args.vault_path):
+    vault = VaultPath(args.vault_path)
+    if not vault.is_dir():
         sys.exit("vault not found: %s" % args.vault_path)
 
-    report = run(args.vault_path, args.apply)
+    report = run(vault, args.apply)
     report["mode"] = "apply" if args.apply else "dry-run"
     report["counts"] = {k: len(report[k]) for k in ("deduped", "tagged", "moved", "anomalies")}
 

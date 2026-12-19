@@ -19,9 +19,10 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from hermes_feeds import authorship_tag  # single source for the authorship tag
+from vault_mcp_path import VaultPath
 
-VAULT = os.path.expanduser("~/Documents/Obsidian Vault")
-README = os.path.join(VAULT, "Knowledge", "00-Raw", "trends", "README.md")
+VAULT = VaultPath("/Users/admin/Documents/Obsidian Vault")
+README = VAULT / "Knowledge" / "00-Raw" / "trends" / "README.md"
 SCAN_DIRS = ["Knowledge/00-Raw/trends"]
 
 HEADER = """---
@@ -58,10 +59,11 @@ def collect():
     """Return {date: [(time, label, alias, vault_path)]} for every dated report."""
     reports = {}
     for d in SCAN_DIRS:
-        full = os.path.join(VAULT, d)
-        if not os.path.isdir(full):
+        full = VAULT / d
+        if not full.is_dir():
             continue
-        for fname in os.listdir(full):
+        for child in full.iterdir():
+            fname = child.name
             m = DATED.match(fname)
             if not m:
                 continue
@@ -118,7 +120,7 @@ def build(reports, notion, tail):
 
 
 def main():
-    text = open(README, encoding="utf-8").read() if os.path.exists(README) else ""
+    text = README.read_text() if README.exists() else ""
     reports = collect()
     if not reports:
         print("trends-index: no dated reports found — leaving README untouched")
@@ -127,13 +129,8 @@ def main():
     if new == text:
         print(f"trends-index: up to date ({sum(len(v) for v in reports.values())} reports)")
         return 0
-    # Use subprocess to write (macOS cron sandbox workaround)
-    import subprocess, tempfile
-    tmp = tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', delete=False, suffix='.md')
-    tmp.write(new)
-    tmp.close()
-    subprocess.run(["cp", tmp.name, README], check=True)
-    os.unlink(tmp.name)
+    # Vault I/O goes through the Obsidian MCP bridge (no local temp/cp workaround).
+    README.write_text(new)
     print(f"trends-index: rebuilt {README} — "
           f"{sum(len(v) for v in reports.values())} reports across {len(reports)} dates")
     return 0

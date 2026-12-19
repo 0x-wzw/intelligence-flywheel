@@ -14,7 +14,9 @@ import re
 from datetime import datetime, timedelta
 from pathlib import Path
 
-VAULT_PATH = Path("/Users/admin/Documents/Obsidian Vault")
+from vault_mcp_path import VaultPath
+
+VAULT_PATH = VaultPath("/Users/admin/Documents/Obsidian Vault")
 OUTPUT_DIR = VAULT_PATH / "Knowledge" / "00-Raw"
 
 def get_quarter(dt: datetime) -> tuple[int, int]:

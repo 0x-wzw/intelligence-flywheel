@@ -21,8 +21,12 @@ import urllib.request
 from datetime import date
 from pathlib import Path
 
-VAULT = Path("/Users/admin/Documents/Obsidian Vault")
+from vault_mcp_path import VaultPath
+
+VAULT = VaultPath("/Users/admin/Documents/Obsidian Vault")
 TRENDS_DIR = VAULT / "Knowledge" / "00-Raw" / "trends"
+# FS exception: Cloudflare KV + local ~/.hermes/.env credentials are external
+# state, not vault markdown/JSON; they stay on the filesystem.
 CF_KV_ID = "07079ee6e9d44315b117d966fb9f8477"
 
 # vertical file-stem → display label for the market-trends section
@@ -53,7 +57,7 @@ def _kv_url(key):
             f"/storage/kv/namespaces/{CF_KV_ID}/values/{key}")
 
 
-def parse_report(path: Path, day: str):
+def parse_report(path: VaultPath, day: str):
     """Parse a per-vertical markdown report into {section: [articles]}."""
     text = path.read_text(encoding="utf-8", errors="replace")
     text = re.sub(r"^---\s*\n.*?\n---\s*\n", "", text, count=1, flags=re.S)

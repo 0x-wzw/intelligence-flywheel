@@ -13,7 +13,11 @@ from typing import List, Dict, Tuple
 
 import numpy as np
 
-VAULT = Path.home() / "Documents/Obsidian Vault"
+from vault_mcp_path import VaultPath
+
+VAULT = VaultPath("/Users/admin/Documents/Obsidian Vault")
+# FS exception: derived pickle index + meta live under ~/.hermes, outside the
+# vault; they are search state, not vault markdown/JSON.
 INDEX_DIR = Path.home() / ".hermes/vault-index"
 INDEX_DIR.mkdir(exist_ok=True)
 INDEX_FILE = INDEX_DIR / "vault_index.pkl"

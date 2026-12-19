@@ -16,8 +16,10 @@ import os
 from datetime import date
 from pathlib import Path
 
+from vault_mcp_path import VaultPath
+
 SCRIPTS_DIR = Path(__file__).parent
-VAULT = Path("/Users/admin/Documents/Obsidian Vault")
+VAULT = VaultPath("/Users/admin/Documents/Obsidian Vault")
 HERMES_HOME = Path(os.environ.get("HERMES_HOME", str(Path.home() / ".hermes")))
 LOGS = HERMES_HOME / "logs"
 STATE = LOGS / "grilling-state.json"
@@ -82,10 +84,10 @@ STATE AND SIGN-OFF
 """.strip()
 
 
-def _read(path: Path) -> str:
+def _read(path: Path | VaultPath) -> str:
     try:
         return path.read_text(encoding="utf-8", errors="replace").strip()
-    except OSError:
+    except (OSError, RuntimeError):
         return ""
 
 

@@ -23,9 +23,11 @@ import importlib.util
 import sys
 from pathlib import Path
 
+from vault_mcp_path import VaultPath
+
 _SCRIPTS_DIR = Path(__file__).parent
 _LOOP = _SCRIPTS_DIR / "daily-intelligence-loop.py"
-VAULT = Path("/Users/admin/Documents/Obsidian Vault")
+VAULT = VaultPath("/Users/admin/Documents/Obsidian Vault")
 from trend_contract import VERTICALS, validate_report_file
 
 # ── Canonical producer taxonomy — SINGLE definition ──────────────────────────
@@ -41,6 +43,7 @@ PRODUCER_LIST = [
     ("AI/Science/Investment",     "trends/ai-science-investment-trends-*.md",   "🤖", "AI/ML, fintech, VC/PE, science"),
     ("Market Intelligence",       "market-intelligence-*.md",                  "📡", "Cross-vertical market intelligence"),
     ("Venture News",              "venture-news-*.md",                          "📰", "VentureNews daily market intelligence feed"),
+    ("AlphaSignal",               "alphasignal-digest-*.md",                    "⚡", "AlphaSignal AI news: model releases, benchmarks, agents, infra"),
     ("Thought Leaders",           "thought-leaders/*-thought-leader-scan.md",  "🧠", "Thought-leader feeds and perspectives"),
     ("Policy Tracker",            "policy/*-policy-tracker.md",                 "🏛️", "Policy, regulatory, and think-tank tracking"),
     ("Research (arXiv)",          "research/*-arxiv.md",                       "🔬", "arXiv research papers"),

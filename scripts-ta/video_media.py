@@ -13,12 +13,15 @@ import subprocess
 import sys
 import urllib.request
 
+# FS exception: videos/ holds binary image/audio/video assets and ffmpeg needs
+# real filesystem paths; no visible vault markdown/JSON I/O lives here.
 VAULT = os.path.expanduser("~/Documents/Obsidian Vault")
 VIDEOS = os.path.join(VAULT, "videos")
 
 
 def _load_env():
     """Load ~/.hermes/.env into os.environ (without overriding existing)."""
+    # FS exception: ~/.hermes/.env is a non-vault config file.
     env_path = os.path.expanduser("~/.hermes/.env")
     if os.path.exists(env_path):
         with open(env_path) as f:
@@ -54,6 +57,7 @@ def generate_image(prompt, out_path, model="@cf/black-forest-labs/flux-1-schnell
         raise RuntimeError(f"CF image gen failed: {data.get('errors')}")
     img = data["result"]["image"]
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    # FS exception: binary image (base64-decoded) write to disk.
     with open(out_path, "wb") as f:
         f.write(base64.b64decode(img))
     return out_path
@@ -75,6 +79,7 @@ def generate_tts(text, out_path, voice="voice_1", model="ilmu-tts-v2"):
         pcm = r.read()
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     raw = out_path + ".raw"
+    # FS exception: binary PCM audio write (ffmpeg consumes a real file).
     with open(raw, "wb") as f:
         f.write(pcm)
     # Convert raw 48kHz mono s16le PCM to WAV
@@ -90,6 +95,8 @@ def generate_tts(text, out_path, voice="voice_1", model="ilmu-tts-v2"):
 def ensure_project(name):
     """Create videos/<name>/ in the vault. Returns the project dir."""
     proj = os.path.join(VIDEOS, name)
+    # FS exception: directory for binary video assets (VaultPath.mkdir is a
+    # no-op and cannot host ffmpeg output), so this stays on the filesystem.
     os.makedirs(proj, exist_ok=True)
     return proj
 

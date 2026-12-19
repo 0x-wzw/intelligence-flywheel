@@ -17,7 +17,10 @@ from webdriver_manager.chrome import ChromeDriverManager
 
 # ── Config ──────────────────────────────────────────
 
+# FS exception: the vault destination holds binary annual-report PDFs; Chrome
+# downloads and shutil.move need real filesystem paths, which MCP cannot serve.
 VAULT = Path.home() / "Documents/Obsidian Vault/01-Investment Research"
+# FS exception: browser download cache lives outside the vault.
 DL_DIR = Path.home() / "Downloads/MUI_AR"
 DL_DIR.mkdir(exist_ok=True)
 
@@ -115,10 +118,12 @@ def download_year(driver, company, short, year, ann_id):
         part = f"_Part{i+1:02d}" if len(bursa_links) > 1 else ""
         filename = f"{short}_AR{year}{part}.pdf"
         
+        # FS exception: directory for binary PDF downloads (not vault text).
         vault_dir = VAULT / f"{company}-Group" / "Annual-Reports" / year
         vault_dir.mkdir(parents=True, exist_ok=True)
         target = vault_dir / filename
         
+        # FS exception: existence check on a binary PDF download target.
         if target.exists():
             print(f"⏭ {filename} already exists")
             saved.append(target)
@@ -134,7 +139,9 @@ def download_year(driver, company, short, year, ann_id):
         if files:
             # Move first PDF found
             src = files[0]
+            # FS exception: move a downloaded binary PDF into the vault.
             shutil.move(str(src), str(target))
+            # FS exception: stat on the binary PDF, not MCP text I/O.
             print(f"✅ Saved: {filename} ({target.stat().st_size/1024:.0f} KB)")
             saved.append(target)
             

@@ -29,6 +29,7 @@ What this script does:
      consumed by intelligence-notify.py for the Telegram/Lark link share.
   6. Records health to System/intelligence-publish-health.json.
 """
+import argparse
 import json
 import os
 import re
@@ -43,15 +44,17 @@ if str(_SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS_DIR))
 
 from intelligence_source_of_truth import build_payload, publication_gate  # single source of truth
+from vault_mcp_path import VaultPath
 
 CF_ACCOUNT_ID = "fcd22318e9db7ef66952e112114cd8ae"
 CF_KV_ID = "07079ee6e9d44315b117d966fb9f8477"
 NOTION_DATABASE_ID = "39e05e4a-7c41-81a3-815f-ff9c2e862cc2"  # Market Research
-VAULT = Path("/Users/admin/Documents/Obsidian Vault")
+VAULT = VaultPath("/Users/admin/Documents/Obsidian Vault")
 URL_FILE = Path.home() / ".hermes/logs/notion-daily-page-url.txt"
 NOTION_VER = "2022-06-28"
 MAX_SYNTH_BLOCKS = 6        # executive-synthesis paragraph cap
 TOP_ITEMS_PER_CATEGORY = 3  # distilled = top signals, not the firehose
+FORCE_SIGNALS_ONLY = False  # set only by an explicit --force-signals-only run
 
 
 # ── Credentials ─────────────────────────────────────────────────────────
@@ -171,6 +174,13 @@ def collect_fallback_synth(day):
 
 def build_distilled_blocks(payload, token):
     children = []
+    if FORCE_SIGNALS_ONLY:
+        children.append({"object": "block", "type": "paragraph", "paragraph": {
+            "rich_text": [_rt("⚠ SIGNALS-ONLY PUBLICATION — LLM synthesis was unavailable and core "
+                              "commercial verticals failed the trend contract. This page is NOT a "
+                              "complete daily briefing; see the vault raw captures for full detail.",
+                              bold=True)]}})
+        children.append({"object": "block", "type": "divider", "divider": {}})
     brief = read_daily_brief(payload["date"])
     synth_map = {} if brief else collect_fallback_synth(payload["date"])
 
@@ -318,7 +328,14 @@ def publish_kv(payload, day):
 
 # ── Main ────────────────────────────────────────────────────────────────
 def main():
-    day = sys.argv[1] if len(sys.argv) > 1 else date.today().isoformat()
+    global FORCE_SIGNALS_ONLY
+    ap = argparse.ArgumentParser(description="Publish distilled intelligence to Notion (and mirror to KV)")
+    ap.add_argument("day", nargs="?", default=date.today().isoformat(), help="YYYY-MM-DD (default: today)")
+    ap.add_argument("--force-signals-only", action="store_true",
+                    help="Explicit override: publish a clearly-marked incomplete signals-only page")
+    args = ap.parse_args()
+    day = args.day
+    FORCE_SIGNALS_ONLY = args.force_signals_only
     print(f"📡 Intelligence distilled publish — {day}")
     payload = build_payload(day)
     print(f"  Categories: {payload['summary']['total_categories']}, "
@@ -327,10 +344,14 @@ def main():
         print("  No categories found — nothing to publish.")
         return 1
     publishable, absent = publication_gate(payload)
-    if not publishable:
+    if not publishable and not FORCE_SIGNALS_ONLY:
         print("  🚨 STOP-SHIP: withholding daily publication; insufficient valid commercial coverage.")
         print("  Missing core verticals: " + ", ".join(absent))
+        print("  To publish an explicitly-marked incomplete page, re-run with --force-signals-only")
         return 2
+    if not publishable and FORCE_SIGNALS_ONLY:
+        print("  ⚠ OVERRIDE: gate failed — publishing a SIGNALS-ONLY page with an explicit warning banner.")
+        print("  Missing core verticals: " + ", ".join(absent))
 
     kv_ok = publish_kv(payload, day)
     notion_ok, notion_url = publish_notion(payload)
@@ -362,6 +383,7 @@ def main():
         "notion": notion_ok,
         "notion_url": notion_url,
         "notified": False,  # intelligence-notify.py flips this after link share
+        "signals_only_override": FORCE_SIGNALS_ONLY,
         "timestamp": datetime.now().isoformat(),
     }
     health_dir = VAULT / "System"

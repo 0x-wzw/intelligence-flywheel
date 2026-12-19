@@ -10,13 +10,20 @@ Usage:
 """
 
 import json
+import os
 import sys
 import time
 from pathlib import Path
 from datetime import datetime
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from schema_inline import normalize as schema_normalize
+from vault_mcp_path import VaultPath
+
+# FS exception: the watch state / event stream is local scheduler state under
+# ~/.hermes, not vault content; vault file reads go through MCP via VaultPath.
 WATCH_STATE = Path.home() / ".hermes/vault-index/watch_state.json"
-VAULT = Path.home() / "Documents/Obsidian Vault"
+VAULT = VaultPath("/Users/admin/Documents/Obsidian Vault")
 WATCH_DIRS = [
     VAULT / "01-Investment Research",
     VAULT / "Inbox/Notion",
@@ -80,6 +87,7 @@ def trigger_reindex():
     """Trigger incremental re-indexing."""
     import subprocess
     try:
+        # FS exception: subprocess target is a local script path, not vault I/O.
         result = subprocess.run(
             [sys.executable, str(Path.home() / ".hermes/scripts/vault_index_v3.py"), "incremental"],
             timeout=600,
@@ -105,7 +113,26 @@ def main():
     
     if len(changes) > 10:
         print(f"  ... and {len(changes) - 10} more")
-    
+
+    # Normalize new/changed notes through MCP so any writer (local, Tailscale
+    # gateway, remote agent) lands in Schema v2 before re-indexing.
+    normalized = 0
+    for change_type, rel, _ in changes:
+        if change_type == 'deleted' or not rel.endswith('.md'):
+            continue
+        if any(p.startswith('.') for p in Path(rel).parts):
+            continue
+        try:
+            text = VaultPath(rel).read_text(encoding='utf-8', errors='ignore')
+            new = schema_normalize(rel, text)
+            if new != text:
+                VaultPath(rel).write_text(new, encoding='utf-8')
+                normalized += 1
+        except Exception as e:
+            print(f"  ⚠ schema guard skipped {rel}: {type(e).__name__}")
+    if normalized:
+        print(f"🔧 Schema-normalized {normalized} note(s)")
+
     # Trigger re-index if there are changes
     print("\n🔄 Triggering incremental re-index...")
     success, output = trigger_reindex()

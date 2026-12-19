@@ -12,10 +12,11 @@ Schedule: Weekly Sunday 6AM
 import os
 import re
 from datetime import datetime, timedelta
-from pathlib import Path
 from typing import Optional, List, Dict, Any
 
-VAULT_PATH = Path("/Users/admin/Documents/Obsidian Vault")
+from vault_mcp_path import VaultPath
+
+VAULT_PATH = VaultPath()  # vault root; all vault I/O goes through MCP
 WIKI_DIR = VAULT_PATH / "System" / "Wiki"
 LOG_FILE = WIKI_DIR / "log.md"
 
@@ -125,20 +126,13 @@ def generate_log_entry(aging_pages: List[Dict[str, Any]]) -> str:
     return entry
 
 def append_to_log(entry: str):
-    """Append entry to log file."""
-    import subprocess, tempfile
+    """Append entry to the vault log via MCP (no temp-file cp needed)."""
     if LOG_FILE.exists():
         content = LOG_FILE.read_text()
         # Add newline if file doesn't end with one
         if not content.endswith('\n'):
             content += '\n'
-        content += entry
-        # Write via subprocess (macOS cron sandbox workaround)
-        tmp = tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', delete=False, suffix='.md')
-        tmp.write(content)
-        tmp.close()
-        subprocess.run(["cp", tmp.name, str(LOG_FILE)], check=True)
-        os.unlink(tmp.name)
+        LOG_FILE.write_text(content + entry)
     else:
         # Create new log file with header
         header = f"""---
@@ -154,12 +148,7 @@ This log tracks all changes, updates, and alerts for the System/Wiki knowledge b
 ---
 
 """
-        # Write via subprocess (macOS cron sandbox workaround)
-        tmp = tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', delete=False, suffix='.md')
-        tmp.write(header + entry)
-        tmp.close()
-        subprocess.run(["cp", tmp.name, str(LOG_FILE)], check=True)
-        os.unlink(tmp.name)
+        LOG_FILE.write_text(header + entry)
 
 def main():
     """Main entry point."""
@@ -180,7 +169,7 @@ def main():
     else:
         print("\n✅ All wiki pages are current.")
 
-    # Write to cron log file for traceability
+    # FS exception: the cron trace log is local, not a vault note.
     log_dir = os.path.expanduser("~/.hermes/logs")
     os.makedirs(log_dir, exist_ok=True)
     log_file = os.path.join(log_dir, "wiki-aging-alert.log")

@@ -19,6 +19,8 @@ _SCRIPTS_DIR = os.path.dirname(os.path.abspath(__file__))
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
+from vault_mcp_path import VaultPath
+
 # ── Deduplication ──────────────────────────────────────────────────────
 from dedup import SeenUrls
 from multi_source_fetcher import fetch_with_summaries, fetch_article_summary
@@ -26,9 +28,9 @@ from multi_source_fetcher import fetch_with_summaries, fetch_article_summary
 # ── Config ────────────────────────────────────────────────────────────
 NOTION_TOKEN = os.environ.get("NOTION_API_TOKEN", "")
 NOTION_DATABASE_ID = os.environ.get("NOTION_DB_ID", "39e05e4a-7c41-81a3-815f-ff9c2e862cc2")
-VAULT_DIR = os.path.expanduser("~/Documents/Obsidian Vault")
-TRENDS_DIR = os.path.join(VAULT_DIR, "Knowledge", "00-Raw", "trends")
-HEALTH_LOG = os.path.join(VAULT_DIR, "System", "market-trends-health.json")
+VAULT_DIR = VaultPath("/Users/admin/Documents/Obsidian Vault")
+TRENDS_DIR = VAULT_DIR / "Knowledge" / "00-Raw" / "trends"
+HEALTH_LOG = VAULT_DIR / "System" / "market-trends-health.json"
 from hermes_feeds import frontmatter_block  # Schema v2 frontmatter, one definition
 from trend_synthesizer import synthesize as _synthesize
 from trend_contract import validate_report as _validate_report
@@ -66,6 +68,7 @@ def _get_notion_token():
     return ""
 
 
+# FS exception: Notion HTTP push + ps(1) token discovery are network/process ops, not vault I/O.
 USE_NOTION = False  # intelligence flywheel (2026-10-08): raw captures are vault-only; Notion gets DISTILLED insights via intelligence-publish.py
 
 
@@ -225,7 +228,7 @@ def save_local(report):
     clobbered the first run's report. See hermes_trend_save for the evidence.
     """
     today = datetime.now().strftime("%Y-%m-%d")
-    path = os.path.join(TRENDS_DIR, f"market-trends-{today}.md")
+    path = TRENDS_DIR / f"market-trends-{today}.md"
     return _save_report(path, _frontmatter(), report)
 
 def main():
@@ -250,9 +253,7 @@ def main():
         "conformant": not _conform,
         "contract_issues": _conform,
     }
-    os.makedirs(os.path.dirname(HEALTH_LOG), exist_ok=True)
-    with open(HEALTH_LOG, "w") as f:
-        json.dump(health, f, indent=2)
+    HEALTH_LOG.write_text(json.dumps(health, indent=2))
 
     log_dir = os.path.expanduser("~/.hermes/logs")
     os.makedirs(log_dir, exist_ok=True)

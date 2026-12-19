@@ -4,7 +4,11 @@ from pathlib import Path
 import numpy as np
 from sentence_transformers import SentenceTransformer
 
-VAULT = Path.home() / "Documents/Obsidian Vault"
+from vault_mcp_path import VaultPath
+
+VAULT = VaultPath(Path.home() / "Documents/Obsidian Vault")
+# FS exception: index/meta live in ~/.hermes, outside the vault. The pickle is
+# binary and the metadata JSON is a non-vault file, so neither goes through MCP.
 INDEX = Path.home() / ".hermes/vault-index/vault_index.pkl"
 META = Path.home() / ".hermes/vault_meta.json"
 
@@ -19,7 +23,7 @@ def index():
     docs = []
     for f in files:
         print(f"Processing {f.name}...")
-        text = f.read_text(errors='ignore')
+        text = f.read_text(errors='ignore')  # visible vault .txt report via MCP
         paras = [p.strip() for p in text.split('\n\n') if len(p.strip()) > 100]
         
         for p in paras[:50]:  # Limit to first 50 paras for speed
@@ -30,16 +34,19 @@ def index():
                 'emb': emb.astype(np.float32)
             })
     
+    # FS exception: pickle index is binary and stored outside the vault.
     INDEX.parent.mkdir(exist_ok=True)
     with open(INDEX, 'wb') as f:
         pickle.dump(docs, f)
     
+    # FS exception: metadata JSON is a non-vault file in ~/.hermes.
     with open(META, 'w') as f:
         json.dump({'chunks': len(docs)}, f)
     
     print(f"Done! {len(docs)} chunks indexed")
 
 def search(query):
+    # FS exception: binary pickle index outside the vault.
     with open(INDEX, 'rb') as f:
         docs = pickle.load(f)
     

@@ -10,33 +10,46 @@ import subprocess
 import sys
 from datetime import datetime
 
-VAULT = os.path.expanduser("~/Documents/Obsidian Vault")
-DAILY_DIR = os.path.join(VAULT, "Daily")
-SYSTEM_DIR = os.path.join(VAULT, "System")
-WIKI_DIR = os.path.join(SYSTEM_DIR, "Wiki")
-HEALTH_LOG = os.path.join(SYSTEM_DIR, "vault-health.json")
+from hermes_feeds import frontmatter_block
+from vault_mcp_path import VaultPath
+
+VAULT = VaultPath("/Users/admin/Documents/Obsidian Vault")
+DAILY_DIR = VAULT / "Daily"
+SYSTEM_DIR = VAULT / "System"
+WIKI_DIR = VAULT / "System" / "Wiki"
+HEALTH_LOG = VAULT / "System" / "vault-health.json"
 
 
 def ensure_daily_note():
     """Create today's daily note if it doesn't exist."""
     today = datetime.now().strftime("%Y-%m-%d")
-    daily_path = os.path.join(DAILY_DIR, f"{today}.md")
-    if os.path.exists(daily_path):
+    daily_path = DAILY_DIR / f"{today}.md"
+    if daily_path.exists():
         return f"Daily note exists: {today}"
-    os.makedirs(DAILY_DIR, exist_ok=True)
-    with open(daily_path, "w") as f:
-        f.write(f"---\ntags: [daily]\ndate: {today}\n---\n\n# {today}\n\n## Tasks\n\n## Notes\n\n## Log\n")
+    fm = frontmatter_block(
+        today,
+        ["daily"],
+        note_type="daily",
+        status="unprocessed",
+        domain="knowledge",
+        extra={"date": today},
+    )
+    daily_path.write_text(
+        fm + "\n"
+        "# " + today + "\n\n"
+        "## Tasks\n\n## Notes\n\n## Log\n"
+    )
     return f"Created daily note: {today}"
 
 
 def check_vault_health():
     """Basic vault health check."""
     issues = []
-    if not os.path.isdir(VAULT):
+    if not VAULT.is_dir():
         issues.append("Vault root missing")
-    if not os.path.isdir(DAILY_DIR):
+    if not DAILY_DIR.is_dir():
         issues.append("Daily dir missing")
-    if not os.path.isdir(SYSTEM_DIR):
+    if not SYSTEM_DIR.is_dir():
         issues.append("System dir missing")
     return issues if issues else ["OK"]
 
@@ -47,6 +60,10 @@ def run_obliviarch():
     The unified consolidation script lives in the profile scripts dir (not the
     vault root, which never carried an obliviarch.py). Its main() takes no CLI
     args, so invoke it directly.
+
+    FS exception: its private state lives in the hidden .obliviarch/ directory,
+    which Obsidian's REST/MCP API cannot address. Visible vault I/O in this
+    daily script still goes through MCP.
     """
     script = os.path.join(
         os.path.dirname(os.path.abspath(__file__)),
@@ -75,9 +92,7 @@ def main():
         "health": health,
         "obliviarch": obliviarch,
     }
-    os.makedirs(os.path.dirname(HEALTH_LOG), exist_ok=True)
-    with open(HEALTH_LOG, "w") as f:
-        json.dump(results, f, indent=2)
+    HEALTH_LOG.write_text(json.dumps(results, indent=2))
 
     # Print a clean summary for Telegram delivery (no-agent mode)
     print(f"📋 Vault Daily — {datetime.now().strftime('%Y-%m-%d %H:%M')}")

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Find orphaned notes (no incoming wikilinks/embeds/md-links) in an Obsidian vault."""
 import os, re, json, collections
+from vault_mcp_path import VaultPath
 
-VAULT = "/Users/admin/Documents/Obsidian Vault"
+VAULT = VaultPath("/Users/admin/Documents/Obsidian Vault")
 SKIP_DIRS = {".obsidian", ".trash", ".git", ".smart-env", "node_modules",
              "_generated"}  # machine-written reports are not orphans
 
@@ -38,12 +39,7 @@ def _skipped(rel, text_head):
         return True
     return False
 
-files = []
-for root, dirs, fnames in os.walk(VAULT):
-    dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
-    for f in fnames:
-        if f.endswith(".md"):
-            files.append(os.path.relpath(os.path.join(root, f), VAULT))
+files = [str(p.relative_to(VAULT)) for p in VAULT.rglob("*.md")]
 
 # resolution maps
 by_rel = {f[:-3].lower(): f for f in files}
@@ -59,6 +55,7 @@ CODEBLOCK = re.compile(r'```.*?```|`[^`\n]+`', re.S)  # fenced blocks AND inline
 incoming = collections.defaultdict(set)
 unresolved = collections.defaultdict(list)
 outgoing_count = {}
+heads: dict[str, str] = {}
 
 def resolve(target, src):
     """Mimic Obsidian: match the shortest file path that ENDS WITH the linkpath.
@@ -87,11 +84,11 @@ def resolve(target, src):
 
 
 for f in files:
-    p = os.path.join(VAULT, f)
     try:
-        text = open(p, encoding="utf-8", errors="ignore").read()
+        text = (VAULT / f).read_text()
     except Exception:
         continue
+    heads[f] = text[:800]
     text_nc = CODEBLOCK.sub("", text)
     targets = [m.group(1) for m in WIKI.finditer(text_nc)]
     for m in MDLINK.finditer(text_nc):
@@ -110,12 +107,7 @@ for f in files:
 skipped_count = 0
 orphans = []
 for f in sorted(files):
-    p = os.path.join(VAULT, f)
-    try:
-        with open(p, encoding="utf-8", errors="ignore") as fh:
-            text_head = fh.read(800)
-    except Exception:
-        text_head = ""
+    text_head = heads.get(f, "")
     if _skipped(f, text_head):
         skipped_count += 1
         continue

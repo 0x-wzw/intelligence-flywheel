@@ -20,9 +20,11 @@ import os
 import re
 from datetime import datetime
 
-VAULT_DIR = os.path.expanduser("~/Documents/Obsidian Vault")
-TRENDS_DIR = os.path.join(VAULT_DIR, "Knowledge", "00-Raw", "trends")
-SYSTEM_DIR = os.path.join(VAULT_DIR, "System")
+from vault_mcp_path import VaultPath
+
+VAULT_DIR = VaultPath("/Users/admin/Documents/Obsidian Vault")
+TRENDS_DIR = VAULT_DIR / "Knowledge" / "00-Raw" / "trends"
+SYSTEM_DIR = VAULT_DIR / "System"
 
 # Categories that are allowed to pull academic/scholarly sources (OpenAlex, arXiv,
 # Crossref). Consumer/retail verticals must NOT — see multi_source_fetcher.py.
@@ -206,7 +208,7 @@ def report_path(vertical_key: str, day: str = None) -> str:
     """Resolve today's (or a given day's) report path for a vertical."""
     day = day or datetime.now().strftime("%Y-%m-%d")
     stem = VERTICALS[vertical_key]["file_stem"]
-    return os.path.join(TRENDS_DIR, f"{stem}-{day}.md")
+    return str(TRENDS_DIR / f"{stem}-{day}.md")
 
 
 def validate_report(vertical_key: str, report_text: str) -> list:
@@ -262,10 +264,8 @@ def validate_report(vertical_key: str, report_text: str) -> list:
 def validate_report_file(vertical_key: str, path: str = None) -> list:
     """Validate a report file (defaults to today's) against the contract."""
     path = path or report_path(vertical_key)
-    if not os.path.exists(path):
-        return [f"report file not found: {path}"]
     try:
-        text = open(path, encoding="utf-8", errors="ignore").read()
-    except OSError as e:
+        text = VaultPath(path).read_text()
+    except Exception as e:
         return [f"could not read {path}: {e}"]
     return validate_report(vertical_key, text)

@@ -25,9 +25,13 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 import numpy as np
 from sentence_transformers import SentenceTransformer
 
+from vault_mcp_path import VaultPath
+
 # ── Configuration ────────────────────────────────────────────────────
 
-VAULT = Path.home() / "Documents/Obsidian Vault"
+VAULT = VaultPath("/Users/admin/Documents/Obsidian Vault")
+# FS exception: pickle index, checkpoint, meta and watch list are derived
+# search state under ~/.hermes, not vault markdown/JSON; kept on the filesystem.
 INDEX_DIR = Path.home() / ".hermes/vault-index"
 INDEX_FILE = INDEX_DIR / "comprehensive_index.pkl"
 CHECKPOINT_FILE = INDEX_DIR / "comprehensive_checkpoint.json"
@@ -164,7 +168,7 @@ def extract_enhanced_keywords(text: str) -> Set[str]:
 
 # ── Indexing ──────────────────────────────────────────────────────────
 
-def discover_files(checkpoint: Dict) -> Tuple[List[Path], List[Path], List[Path]]:
+def discover_files(checkpoint: Dict) -> Tuple[List[VaultPath], List[VaultPath], List[VaultPath]]:
     """Returns: (new_files, changed_files, deleted_files)"""
     current_files = {}
     new_files = []
@@ -189,7 +193,7 @@ def discover_files(checkpoint: Dict) -> Tuple[List[Path], List[Path], List[Path]
                 elif checkpoint[rel] < mtime:
                     changed_files.append(f)
     
-    deleted = [Path(VAULT / rel) for rel in checkpoint if rel not in current_files]
+    deleted = [VAULT / rel for rel in checkpoint if rel not in current_files]
     
     return new_files, changed_files, deleted, current_files
 
@@ -398,7 +402,7 @@ def get_context(query: str, top_k: int = 5) -> str:
 
 # ── File Watcher ─────────────────────────────────────────────────────
 
-def check_for_changes() -> List[Path]:
+def check_for_changes() -> List[VaultPath]:
     """Check for changed files since last index."""
     if not CHECKPOINT_FILE.exists():
         return []

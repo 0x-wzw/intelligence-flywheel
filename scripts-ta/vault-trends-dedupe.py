@@ -34,9 +34,15 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from hermes_trend_save import merge_bodies  # noqa: E402
+from vault_mcp import VaultMCPError
+from vault_mcp_path import VaultPath, client
 
-VAULT = "/Users/admin/Documents/Obsidian Vault"
-TRENDS = "Knowledge/00-Raw/trends"
+VAULT = VaultPath()  # vault root; all vault I/O goes through the MCP bridge
+# FS exception: the git subprocess needs a real filesystem cwd, so it cannot use
+# a vault-relative VaultPath; this string is only handed to git/chdir.
+VAULT_FS = "/Users/admin/Documents/Obsidian Vault"
+TRENDS = VAULT / "Knowledge/00-Raw/trends"
+# FS exception: manifest/audit logs live under ~/.hermes/logs, not the vault.
 MANIFEST = os.path.expanduser("~/.hermes/logs/trends-merge-manifest.json")
 AUDIT = os.path.expanduser("~/.hermes/logs/trends-dedupe.log")
 
@@ -60,8 +66,8 @@ LOCAL_NAME = re.compile(r"^([a-z0-9-]+)-(\d{4}-\d{2}-\d{2})\.md$")
 
 def read(p):
     try:
-        return open(p, encoding="utf-8", errors="ignore").read()
-    except OSError:
+        return VaultPath(p).read_text(encoding="utf-8", errors="ignore")
+    except VaultMCPError:
         return ""
 
 
@@ -82,16 +88,16 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--apply", action="store_true", help="perform the merge and deletion")
     args = ap.parse_args()
-    os.chdir(VAULT)
+    os.chdir(VAULT_FS)  # FS exception: git subprocess needs a real cwd
 
     head = subprocess.run(["git", "rev-parse", "--short", "HEAD"],
                           capture_output=True, text=True).stdout.strip() or "unknown"
 
-    files = os.listdir(TRENDS)
+    files = [p.name for p in TRENDS.iterdir()]
     local = {}
     for f in files:
         m = LOCAL_NAME.match(f)
-        if m and "source: notion" not in frontmatter_of(read(os.path.join(TRENDS, f))):
+        if m and "source: notion" not in frontmatter_of(read(TRENDS / f)):
             local[(m.group(1), m.group(2).replace("-", ""))] = f
 
     pairs, sole = [], []
@@ -112,7 +118,7 @@ def main():
 
     results, gained_total, deleted = [], 0, 0
     for nf, lf in pairs:
-        np_, lp = os.path.join(TRENDS, nf), os.path.join(TRENDS, lf)
+        np_, lp = TRENDS / nf, TRENDS / lf
         ntext, ltext = read(np_), read(lp)
         n_items, l_items = item_set(ntext), item_set(ltext)
         gain = len(n_items - l_items)
@@ -123,11 +129,10 @@ def main():
                "merged_items": len(ITEM_RE.findall(merged_body))}
 
         if args.apply:
-            with open(lp, "w", encoding="utf-8") as fh:
-                fh.write(frontmatter_of(ltext) + merged_body)
+            lp.write_text(frontmatter_of(ltext) + merged_body, encoding="utf-8")
             # Verify containment on the file as it now stands, before removing anything.
             if item_set(read(lp)) >= n_items:
-                os.remove(np_)
+                client().delete(np_)  # MCP delete; no FS unlink on vault paths
                 rec["result"] = f"merged (+{gain}) then deleted notion copy"
                 deleted += 1
             else:
@@ -153,6 +158,7 @@ def main():
         print("\n  re-run with --apply")
 
     if args.apply:
+        # FS exception: log files are local, not vault notes.
         json.dump({"when": datetime.datetime.now().isoformat(),
                    "git_head_before": head, "pairs": results},
                   open(MANIFEST, "w"), indent=1)
@@ -161,7 +167,7 @@ def main():
                      f"pairs={len(pairs)} merged_items_recovered={gained_total} "
                      f"deleted={deleted} head_before={head}\n")
         print(f"  manifest: {MANIFEST}")
-        print(f"  undo: git -C '{VAULT}' checkout {head} -- '{TRENDS}'")
+        print(f"  undo: git -C '{VAULT_FS}' checkout {head} -- '{TRENDS}'")
     return 0
 
 

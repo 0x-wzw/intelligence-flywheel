@@ -16,6 +16,11 @@ from datetime import date
 from pathlib import Path
 from typing import Optional
 
+_SCRIPTS_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+from schema_inline import exists as vault_exists, read_note, write_note
+
 NOTION_API_KEY = os.environ.get("NOTION_API_KEY", "")
 if not NOTION_API_KEY:
     env_file = Path.home() / ".hermes" / ".env"
@@ -257,7 +262,7 @@ def sync_page(page: dict, index: dict[str, str]) -> tuple[str, str]:
         # Has body content — convert and save
         obsidian_md = notion_markdown_to_obsidian(md, title, page_id)
         NOTION_DIR.mkdir(parents=True, exist_ok=True)
-        filepath.write_text(obsidian_md)
+        write_note(filepath, obsidian_md)
     else:
         # Empty body (database row with no body content) — write properties instead
         props_lines = [
@@ -279,7 +284,7 @@ def sync_page(page: dict, index: dict[str, str]) -> tuple[str, str]:
             if val:
                 props_lines.append(f"**{prop_name}:** {val}")
         NOTION_DIR.mkdir(parents=True, exist_ok=True)
-        filepath.write_text("\n".join(props_lines) + "\n")
+        write_note(filepath, "\n".join(props_lines) + "\n")
 
     # Update index
     last_edited = get_last_edited(page)
@@ -321,7 +326,7 @@ entries: 0
 
 *Empty database — no entries found.*
 """
-        filepath.write_text(frontmatter)
+        write_note(filepath, frontmatter)
         return (db_title, f"saved (empty database, 0 entries)")
 
     # Build database index page
@@ -350,7 +355,7 @@ entries: 0
             entry_md = read_page_markdown(entry_id)
             if entry_md:
                 entry_obsidian = notion_markdown_to_obsidian(entry_md, entry_title, entry_id)
-                entry_filepath.write_text(entry_obsidian)
+                write_note(entry_filepath, entry_obsidian)
             else:
                 props_lines = [f"---", f"title: {entry_title}", f"source: notion", f"synced: {date.today()}", f"notion_id: {entry_id}", f"---", "", f"# {entry_title}", ""]
                 for prop_name, prop_value in entry.get("properties", {}).items():
@@ -360,7 +365,7 @@ entries: 0
                     val = format_property_value(prop_value)
                     if val:
                         props_lines.append(f"**{prop_name}:** {val}")
-                entry_filepath.write_text("\n".join(props_lines) + "\n")
+                write_note(entry_filepath, "\n".join(props_lines) + "\n")
 
             # Update index
             last_edited = get_last_edited(entry)
@@ -384,7 +389,7 @@ entries: {len(entries)}
 ---
 
 """
-    filepath.write_text(frontmatter + "\n".join(lines) + "\n")
+    write_note(filepath, frontmatter + "\n".join(lines) + "\n")
     return (db_title, f"saved (database: {len(entries)} entries → {saved_entries} individual pages)")
 
 
@@ -464,13 +469,13 @@ def format_property_value(prop: dict) -> str:
 
 
 def append_to_daily_log(entries: list[str]) -> None:
-    if not DAILY_PATH.exists():
+    if not vault_exists(DAILY_PATH):
         return
-    content = DAILY_PATH.read_text()
+    content = read_note(DAILY_PATH)
     entry = f"- {time.strftime('%I:%M %p').lstrip('0')} — Notion sync: {stats['saved']} new/changed, {stats['unchanged']} unchanged\n"
     if "## Log" in content:
         content = content.replace("## Log", f"## Log\n{entry}", 1)
-    DAILY_PATH.write_text(content)
+    write_note(DAILY_PATH, content)
 
 
 def main() -> None:

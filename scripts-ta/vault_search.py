@@ -2,12 +2,19 @@
 """
 Simple vault semantic search - index and search.
 Save this, then run: python3 vault_search.py index
+
+Vault markdown/JSON I/O goes through the Obsidian MCP bridge
+(vault_mcp_path.VaultPath); derived index state stays on the filesystem.
 """
 import pickle, json, sys
 from pathlib import Path
 import numpy as np
 
-VAULT = Path.home() / "Documents/Obsidian Vault"
+from vault_mcp_path import VaultPath
+
+VAULT = VaultPath("/Users/admin/Documents/Obsidian Vault")
+# FS exception: the pickle index + meta snapshot are derived search state under
+# ~/.hermes, not vault markdown/JSON; kept on the filesystem.
 INDEX = Path.home() / ".hermes/vault-index/vault_index.pkl"
 META = Path.home() / ".hermes/vault_meta.json"
 

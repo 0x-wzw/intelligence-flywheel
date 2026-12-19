@@ -9,16 +9,21 @@ Cloudflare API.
 Run daily after the trend crons finish (e.g. 06:00, after the last trend at 05:00).
 """
 
+import argparse
 import json
 import os
 import re
 import sys
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-VAULT = Path(os.environ.get("OBSIDIAN_VAULT_PATH", str(Path.home() / "Documents" / "Obsidian Vault")))
+from vault_mcp_path import VaultPath
+
+VAULT = VaultPath(os.environ.get("OBSIDIAN_VAULT_PATH", str(Path.home() / "Documents" / "Obsidian Vault")))
 TRENDS_DIR = VAULT / "Knowledge" / "00-Raw" / "trends"
+# FS exception: Cloudflare KV + the local ~/.hermes/.env credential file are
+# external state, not vault markdown/JSON; they stay on the filesystem.
 
 CF_ACCOUNT_ID = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "")
 CF_API_TOKEN = os.environ.get("CLOUDFLARE_API_TOKEN", "")
@@ -32,13 +37,16 @@ CATEGORY_MAP = {
     "fnb": "🍔 F&B & Consumer",
     "hospitality": "🏨 Hospitality & Healthcare",
     "property-infra-energy": "🏗️ Property & Infrastructure",
+    "alphasignal-digest": "⚡ AlphaSignal",
 }
 
+# Producers that write to Knowledge/00-Raw/ root instead of trends/
+ROOT_LEVEL_PREFIXES = {"alphasignal-digest", "market-intelligence", "venture-news"}
 
-def find_latest_trends() -> dict[str, Path]:
-    """Find the latest trend file for each category."""
-    today = date.today()
-    latest: dict[str, Path] = {}
+
+def find_latest_trends() -> dict[str, VaultPath]:
+    """Find the latest trend file for each category (module-level `today` wins)."""
+    latest: dict[str, VaultPath] = {}
 
     for prefix in CATEGORY_MAP:
         # Try both naming conventions: prefix-trends-YYYY-MM-DD.md and prefix-YYYY-MM-DD.md
@@ -47,11 +55,19 @@ def find_latest_trends() -> dict[str, Path]:
             if fpath.exists():
                 latest[prefix] = fpath
                 break
+        else:
+            # Root-level producers (alphasignal-digest, market-intelligence, venture-news)
+            if prefix in ROOT_LEVEL_PREFIXES:
+                for pattern in [f"{prefix}-{today.isoformat()}.md", f"{prefix}-trends-{today.isoformat()}.md"]:
+                    fpath = VAULT / "Knowledge" / "00-Raw" / pattern
+                    if fpath.exists():
+                        latest[prefix] = fpath
+                        break
 
     return latest
 
 
-def parse_trend_file(path: Path) -> list[dict[str, str]]:
+def parse_trend_file(path: VaultPath) -> list[dict[str, str]]:
     """Parse a trend markdown file into article entries."""
     text = path.read_text(encoding="utf-8", errors="replace")
 
@@ -95,7 +111,7 @@ def parse_trend_file(path: Path) -> list[dict[str, str]]:
     return articles
 
 
-def build_payload(latest_files: dict[str, Path]) -> dict[str, Any]:
+def build_payload(latest_files: dict[str, VaultPath]) -> dict[str, Any]:
     """Build the daily-insights JSON payload."""
     categories = []
     total_articles = 0
@@ -149,9 +165,49 @@ def push_to_kv(key: str, payload: dict[str, Any]) -> bool:
         return False
 
 
+def push_day(day: date, write_undated: bool) -> bool:
+    """Build and push the payload for one date. Returns True if the dated key was written."""
+    global today
+    today = day
+    latest = find_latest_trends()
+    if not latest:
+        print(f"  No trend files found for {day}. Trend crons may not have run yet.")
+        return False
+
+    print(f"  Found {len(latest)} categories:")
+    for prefix, fpath in sorted(latest.items()):
+        print(f"    {CATEGORY_MAP[prefix]}: {fpath.name}")
+
+    payload = build_payload(latest)
+    print(f"  Total articles: {payload['summary']['total_articles']}")
+    print(f"  Total categories: {payload['summary']['total_categories']}")
+
+    ok = True
+    if write_undated:
+        print(f"\n📤 Pushing to KV key 'daily-insights'...")
+        if push_to_kv("daily-insights", payload):
+            print("  ✅ daily-insights updated")
+        else:
+            print("  ❌ daily-insights failed")
+            ok = False
+
+    key = f"daily-insights-{day.isoformat()}"
+    print(f"📤 Pushing to KV key '{key}'...")
+    if push_to_kv(key, payload):
+        print(f"  ✅ {key} updated")
+    else:
+        print(f"  ⚠️  {key} failed")
+        ok = False
+    return ok
+
+
 def main() -> None:
     global today
-    today = date.today()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--date", help="Build the payload for a specific YYYY-MM-DD instead of today")
+    parser.add_argument("--backfill", action="store_true", help="Write dated keys for every day in the look-back window that has trend files")
+    parser.add_argument("--days", type=int, default=14, help="Look-back window for --backfill (default: 14)")
+    args = parser.parse_args()
 
     if not CF_API_TOKEN:
         # Try loading from .env
@@ -167,39 +223,21 @@ def main() -> None:
         print("ERROR: CLOUDFLARE_API_TOKEN not set", file=sys.stderr)
         sys.exit(1)
 
-    print(f"📡 Scanning {TRENDS_DIR} for {today}...")
-    latest = find_latest_trends()
+    if args.backfill:
+        written = 0
+        for i in range(args.days, -1, -1):
+            day = date.today() - timedelta(days=i)
+            print(f"\n📡 Backfill {day}...")
+            if push_day(day, write_undated=(i == 0)):
+                written += 1
+        print(f"\n✅ Backfill complete: {written} dated keys written")
+        return
 
-    if not latest:
-        print(f"  No trend files found for {today}. Trend crons may not have run yet.")
-        sys.exit(0)
-
-    print(f"  Found {len(latest)} categories:")
-    for prefix, fpath in sorted(latest.items()):
-        print(f"    {CATEGORY_MAP[prefix]}: {fpath.name}")
-
-    payload = build_payload(latest)
-    print(f"\n  Total articles: {payload['summary']['total_articles']}")
-    print(f"  Total categories: {payload['summary']['total_categories']}")
-
-    # Push today's insights
-    key = "daily-insights"
-    print(f"\n📤 Pushing to KV key '{key}'...")
-    if push_to_kv(key, payload):
-        print(f"  ✅ {key} updated")
-    else:
-        print(f"  ❌ {key} failed")
+    day = date.fromisoformat(args.date) if args.date else date.today()
+    print(f"📡 Scanning {TRENDS_DIR} for {day}...")
+    if not push_day(day, write_undated=True):
         sys.exit(1)
-
-    # Also push a dated copy for the daily subpage navigation
-    dated_key = f"daily-insights-{today.isoformat()}"
-    print(f"📤 Pushing to KV key '{dated_key}'...")
-    if push_to_kv(dated_key, payload):
-        print(f"  ✅ {dated_key} updated")
-    else:
-        print(f"  ⚠️  {dated_key} failed (non-fatal)")
-
-    print(f"\n✅ Done. Visit https://intelligence.teoh.my/ to verify.")
+    print("\n✅ Done. Visit https://intelligence.teoh.my/ to verify.")
 
 
 if __name__ == "__main__":

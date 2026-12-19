@@ -8,6 +8,8 @@ from pathlib import Path
 from fpdf import FPDF
 import re
 
+from vault_mcp_path import VaultPath
+
 def normalize(text):
     """Replace unicode chars with ASCII - comprehensive"""
     # First do specific replacements
@@ -49,7 +51,7 @@ def normalize(text):
     return ''.join(result)
 
 def md_to_pdf(input_path, output_path):
-    text = Path(input_path).read_text()
+    text = VaultPath(input_path).read_text()  # visible vault markdown via MCP
     
     # Remove YAML frontmatter
     text = re.sub(r'^---\n.*?\n---\n', '', text, flags=re.DOTALL, count=1)
@@ -172,9 +174,11 @@ def md_to_pdf(input_path, output_path):
     # Footer on content pages
     # (handled by page breaks)
     
+    # FS exception: PDF is a binary artifact; fpdf writes it directly to disk.
     pdf.output(str(output_path))
     print(f"✅ PDF saved: {output_path}")
     print(f"   Pages: {pdf.page_no()}")
+    # FS exception: stat on the binary PDF output file (not MCP text I/O).
     print(f"   Size: {output_path.stat().st_size / 1024:.0f} KB")
 
 if __name__ == "__main__":

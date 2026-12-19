@@ -26,19 +26,19 @@ import html
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta
-from pathlib import Path
 
 import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from hermes_feeds import authorship_tag  # single source for the authorship tag
+from vault_mcp_path import VaultPath
 
-VAULT_DIR = os.path.expanduser("~/Documents/Obsidian Vault")
-TRENDS_DIR = os.path.join(VAULT_DIR, "Knowledge", "00-Raw", "trends")
-LLM_SCANS_DIR = os.path.join(VAULT_DIR, "Knowledge", "00-Raw", "trends")
-MUI_DIR = os.path.join(VAULT_DIR, "Work", "Business", "MUI-Transformation")
-OUTPUT_DIR = os.path.join(VAULT_DIR, "Knowledge", "00-Raw", "content-pipeline")
-HEALTH_LOG = os.path.join(VAULT_DIR, "System", "content-pipeline-health.json")
-CALENDAR_PATH = os.path.join(VAULT_DIR, "Knowledge", "00-Raw", "content-pipeline", "content-calendar.md")
+VAULT_DIR = VaultPath("/Users/admin/Documents/Obsidian Vault")
+TRENDS_DIR = VAULT_DIR / "Knowledge" / "00-Raw" / "trends"
+LLM_SCANS_DIR = VAULT_DIR / "Knowledge" / "00-Raw" / "trends"
+MUI_DIR = VAULT_DIR / "Work" / "Business" / "MUI-Transformation"
+OUTPUT_DIR = VAULT_DIR / "Knowledge" / "00-Raw" / "content-pipeline"
+HEALTH_LOG = VAULT_DIR / "System" / "content-pipeline-health.json"
+CALENDAR_PATH = OUTPUT_DIR / "content-calendar.md"
 
 # ── Brand Voice & Pillars ──────────────────────────────────────────────
 BRAND_VOICE = """
@@ -135,20 +135,18 @@ def scan_vault_files(days_back=7):
 
     # Scan trends directory
     for d in [TRENDS_DIR, LLM_SCANS_DIR]:
-        if not os.path.exists(d):
+        if not d.is_dir():
             continue
-        for f in os.listdir(d):
-            if not f.endswith(".md"):
+        for path in d.iterdir():
+            if not path.name.endswith(".md"):
                 continue
-            path = os.path.join(d, f)
-            mtime = datetime.fromtimestamp(os.path.getmtime(path))
+            mtime = datetime.fromtimestamp(path.stat().st_mtime)
             if mtime > cutoff:
                 try:
-                    with open(path, "r") as fh:
-                        content = fh.read()[:3000]
+                    content = path.read_text()[:3000]
                     vault_content.append({
-                        "file": f,
-                        "path": path,
+                        "file": path.name,
+                        "path": str(path),
                         "date": mtime.strftime("%Y-%m-%d"),
                         "excerpt": content[:500],
                     })
@@ -156,19 +154,17 @@ def scan_vault_files(days_back=7):
                     pass
 
     # Scan MUI transformation directory
-    if os.path.exists(MUI_DIR):
-        for f in os.listdir(MUI_DIR):
-            if not f.endswith(".md"):
+    if MUI_DIR.is_dir():
+        for path in MUI_DIR.iterdir():
+            if not path.name.endswith(".md"):
                 continue
-            path = os.path.join(MUI_DIR, f)
-            mtime = datetime.fromtimestamp(os.path.getmtime(path))
+            mtime = datetime.fromtimestamp(path.stat().st_mtime)
             if mtime > cutoff:
                 try:
-                    with open(path, "r") as fh:
-                        content = fh.read()[:3000]
+                    content = path.read_text()[:3000]
                     vault_content.append({
-                        "file": f,
-                        "path": path,
+                        "file": path.name,
+                        "path": str(path),
                         "date": mtime.strftime("%Y-%m-%d"),
                         "excerpt": content[:500],
                     })
@@ -296,7 +292,7 @@ Sources:
 
 def update_calendar(post_drafts, week_label):
     """Update or create the content calendar tracking file."""
-    os.makedirs(os.path.dirname(CALENDAR_PATH), exist_ok=True)
+    CALENDAR_PATH.parent.mkdir(parents=True, exist_ok=True)
 
     today = datetime.now().strftime("%Y-%m-%d")
     entry = f"\n### Week of {week_label} (generated {today})\n"
@@ -310,9 +306,8 @@ def update_calendar(post_drafts, week_label):
 
     entry += "\n"
 
-    if os.path.exists(CALENDAR_PATH):
-        with open(CALENDAR_PATH, "a") as f:
-            f.write(entry)
+    if CALENDAR_PATH.exists():
+        CALENDAR_PATH.append_text(entry)
     else:
         header = f"""---
 title: Content Calendar — Personal Brand Pipeline
@@ -332,8 +327,7 @@ Automated pipeline output. Each week generates 2-3 post candidates for review.
 |------|---------------|-----------------|-------|
 
 """
-        with open(CALENDAR_PATH, "w") as f:
-            f.write(header + entry)
+        CALENDAR_PATH.write_text(header + entry)
 
 
 def main():
@@ -369,7 +363,7 @@ def main():
         })
 
     # 5. Build report
-    os.makedirs(OUTPUT_DIR, exist_ok=True)
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     report = f"""---
 title: Content Pipeline Drafts — {week_label}
 type: raw
@@ -433,9 +427,8 @@ tags: [raw, content, brand, pipeline, draft, {authorship_tag()}]
     report += f"\n---\n*Generated {today.strftime('%Y-%m-%d %H:%M')} by content-pipeline.py*\n"
 
     # 6. Save report
-    output_path = os.path.join(OUTPUT_DIR, f"content-drafts-{week_label}.md")
-    with open(output_path, "w") as f:
-        f.write(report)
+    output_path = OUTPUT_DIR / f"content-drafts-{week_label}.md"
+    output_path.write_text(report)
 
     # 7. Update calendar
     update_calendar(post_drafts, week_label)
@@ -447,11 +440,10 @@ tags: [raw, content, brand, pipeline, draft, {authorship_tag()}]
         "news_articles_fetched": sum(len(v) for v in news.values()),
         "drafts_generated": len(post_drafts),
         "pillars_covered": [d["pillar"] for d in post_drafts],
-        "report_path": output_path,
+        "report_path": str(output_path),
     }
-    os.makedirs(os.path.dirname(HEALTH_LOG), exist_ok=True)
-    with open(HEALTH_LOG, "w") as f:
-        json.dump(health, f, indent=2)
+    HEALTH_LOG.parent.mkdir(parents=True, exist_ok=True)
+    HEALTH_LOG.write_text(json.dumps(health, indent=2))
 
     print(f"📝 Content Pipeline — {today.strftime('%Y-%m-%d %H:%M')}")
     print(f"  📁 Vault files scanned (7 days): {len(vault_content)}")

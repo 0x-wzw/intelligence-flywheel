@@ -37,6 +37,7 @@ Schedule: Sundays 07:30 (slot vacated by the paused daily-insights-publish),
 after the last morning producer, independent of the 08:00 loop.
 """
 import argparse
+import fnmatch
 import json
 import os
 import re
@@ -51,12 +52,17 @@ if str(_SCRIPTS_DIR) not in sys.path:
 
 from hermes_feeds import write_health
 from intelligence_source_of_truth import PRODUCER_LIST
+from vault_mcp_path import VaultPath
 
-VAULT = Path("/Users/admin/Documents/Obsidian Vault")
+VAULT = VaultPath("/Users/admin/Documents/Obsidian Vault")
 RAW = VAULT / "Knowledge" / "00-Raw"
 REPORTS = VAULT / "Knowledge" / "20-Reports"
 SYSTEM = VAULT / "System"
-TRASH = VAULT / ".trash"
+# FS exception: `.trash/` is a hidden vault dotfolder invisible to Obsidian's
+# REST/MCP API. Pruned captures must be moved there on the real filesystem to
+# remain Obsidian-recoverable (never deleted outright).
+VAULT_FS = Path("/Users/admin/Documents/Obsidian Vault")
+TRASH_FS = VAULT_FS / ".trash"
 PRUNED_INDEX = SYSTEM / "pruned-captures-index.json"
 CAPTURES_INDEX = SYSTEM / "raw-captures-index.json"
 CF_ACCOUNT_ID = "fcd22318e9db7ef66952e112114cd8ae"
@@ -81,14 +87,14 @@ def _env():
     return vals
 
 
-def capture_date(path: Path):
+def capture_date(path: VaultPath):
     """Capture date: frontmatter `created:` → filename YYYY-MM-DD → mtime."""
     try:
         text = path.read_text(encoding="utf-8", errors="ignore")[:1200]
         m = re.search(r"^created:\s*(\d{4}-\d{2}-\d{2})", text, re.M)
         if m:
             return date.fromisoformat(m.group(1))
-    except OSError:
+    except Exception:
         return None
     m = re.search(r"(\d{4}-\d{2}-\d{2})", path.name)
     if m:
@@ -107,14 +113,14 @@ def brief_synthesis(day: date):
     try:
         head = p.read_text(encoding="utf-8", errors="ignore")[:900]
         return bool(re.search(r"^synthesis:\s*true\s*$", head, re.M | re.I))
-    except OSError:
+    except Exception:
         return False
 
 
-def producer_match(path: Path):
+def producer_match(path: VaultPath):
     """Return the producer label if path matches a canonical producer glob."""
     try:
-        rel = path.relative_to(RAW).as_posix()
+        rel = str(path.relative_to(RAW))
     except ValueError:
         return None
     for label, glob, _emoji, _desc in PRODUCER_LIST:
@@ -125,11 +131,17 @@ def producer_match(path: Path):
     return None
 
 
-def load_json(path: Path, default):
+def load_json(path: VaultPath, default):
     try:
         return json.loads(path.read_text())
     except Exception:
         return default
+
+
+def producer_matches(glob):
+    """Match a producer glob under RAW via MCP (globs may contain '/')."""
+    full = f"{RAW}/{glob}"
+    return [p for p in RAW.rglob("*.md") if fnmatch.fnmatch(str(p), full)]
 
 
 def prune_captures(today: date, apply: bool):
@@ -140,7 +152,7 @@ def prune_captures(today: date, apply: bool):
                "skipped_anomaly": [], "non_producer_ignored": 0}
     candidates = []
     for label, glob, _emoji, _desc in PRODUCER_LIST:
-        candidates.extend(RAW.glob(glob))
+        candidates.extend(producer_matches(glob))
     seen_paths = set()
     for path in candidates:
         if path in seen_paths or not path.is_file():
@@ -151,7 +163,7 @@ def prune_captures(today: date, apply: bool):
             results["skipped_anomaly"].append({"file": path.name, "reason": "no date"})
             continue
         age_days = (today - cdate).days
-        rel = path.relative_to(VAULT).as_posix()
+        rel = str(path.relative_to(VAULT))
         if rel in already:
             continue  # indexed in a previous run but still on disk (unlikely)
         if age_days <= TIER1_DAYS:
@@ -179,13 +191,15 @@ def prune_captures(today: date, apply: bool):
         results["tier1" if entry["tier"] == 1 else "tier2"].append((path, entry))
 
     if apply:
-        TRASH.mkdir(exist_ok=True)
+        TRASH_FS.mkdir(exist_ok=True)
         for path, entry in results["tier1"] + results["tier2"]:
-            dest = TRASH / path.name
+            dest = TRASH_FS / path.name
             stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
             if dest.exists():
-                dest = TRASH / f"{stamp}-{path.name}"
-            os.replace(path, dest)  # vault .trash — recoverable, never rm
+                dest = TRASH_FS / f"{stamp}-{path.name}"
+            # FS exception: destination is the hidden .trash dotfolder; MCP
+            # cannot address it, so the move stays on the filesystem.
+            os.replace(VAULT_FS / str(path), dest)  # recoverable, never rm
             pruned_index["pruned"].append(entry)
     pruned_index["updated_at"] = datetime.now().isoformat()
     return results, pruned_index
@@ -195,7 +209,7 @@ def rebuild_captures_index():
     """Live inventory of remaining raw captures — the anti-duplicate registry."""
     inv = []
     for label, glob, _emoji, _desc in PRODUCER_LIST:
-        for path in RAW.glob(glob):
+        for path in producer_matches(glob):
             if not path.is_file():
                 continue
             cdate = capture_date(path)
@@ -203,9 +217,9 @@ def rebuild_captures_index():
                 head = path.read_text(encoding="utf-8", errors="ignore")[:900]
                 st = re.search(r"^status:\s*(\S+)", head, re.M)
                 status = st.group(1) if st else "?"
-            except OSError:
+            except Exception:
                 status = "?"
-            inv.append({"file": path.relative_to(VAULT).as_posix(), "producer": label,
+            inv.append({"file": str(path.relative_to(VAULT)), "producer": label,
                         "date": cdate.isoformat() if cdate else None, "status": status})
     inv.sort(key=lambda e: (e["producer"], e["date"] or ""))
     return {"generated_at": datetime.now().isoformat(), "count": len(inv), "captures": inv}

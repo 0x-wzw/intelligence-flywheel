@@ -10,11 +10,13 @@ Writes to an output dir first; nothing lands in the vault until reviewed.
 """
 import os
 import re
-import shutil
 import sys
 from datetime import date, datetime
 
-VAULT = "/Users/admin/Documents/Obsidian Vault"
+from vault_mcp import VaultMCPError
+from vault_mcp_path import VaultPath
+
+VAULT = VaultPath()  # vault root; all vault I/O goes through the MCP bridge
 TODAY = date.today().isoformat()
 
 # Where each generated index lands in --install mode.
@@ -28,10 +30,9 @@ FM = re.compile(r"\A---\n(.*?)\n---\n", re.S)
 
 def meta(relpath):
     """Return (title, description) for a note, preferring frontmatter."""
-    path = os.path.join(VAULT, relpath)
     try:
-        text = open(path, encoding="utf-8", errors="ignore").read()
-    except OSError:
+        text = (VAULT / relpath).read_text(encoding="utf-8", errors="ignore")
+    except VaultMCPError:
         return humanize(relpath), ""
     title = desc = ""
     m = FM.match(text)
@@ -85,7 +86,7 @@ def meta(relpath):
 
 
 def humanize(relpath):
-    stem = os.path.basename(relpath)[:-3]
+    stem = VaultPath(relpath).name[:-3]
     return re.sub(r"[-_]+", " ", stem).strip()
 
 
@@ -102,27 +103,21 @@ def entry(relpath, with_desc=True):
 
 
 def listdir_md(reldir, recursive=False):
-    base = os.path.join(VAULT, reldir)
+    base = VAULT / reldir
     out = []
-    if not os.path.isdir(base):
+    if not base.is_dir():
         # Folder legitimately absent (e.g. 10-Wikis archived on 2026-10-10):
         # an empty listing is the correct index contribution.
         return out
     if recursive:
-        for root, dirs, files in os.walk(base):
-            dirs.sort()
-            for f in sorted(files):
-                if f.endswith(".md"):
-                    out.append(os.path.relpath(os.path.join(root, f), VAULT))
+        out = [str(p) for p in base.rglob("*.md")]
     else:
-        for f in sorted(os.listdir(base)):
-            if f.endswith(".md"):
-                out.append(os.path.join(reldir, f))
-    return out
+        out = [str(p) for p in base.glob("*.md")]
+    return sorted(out)
 
 
 def section(heading, files, exclude=(), with_desc=True, note=None):
-    files = [f for f in files if os.path.basename(f) not in exclude]
+    files = [f for f in files if VaultPath(f).name not in exclude]
     if not files:
         return ""
     body = [f"### {heading} ({len(files)})", ""]
@@ -146,15 +141,13 @@ WIKI_ROOT_META = {"index.md", "SCHEMA.md", "log.md"}
 
 def build_wiki_index():
     root = [f for f in listdir_md("System/Wiki")]
-    base = lambda f: os.path.basename(f)
+    base = lambda f: VaultPath(f).name
     intel = [f for f in root if base(f) in WIKI_ROOT_INTEL]
     metaf = [f for f in root if base(f) in WIKI_ROOT_META and base(f) != "index.md"]
     domain = [f for f in root if base(f) not in WIKI_ROOT_INTEL | WIKI_ROOT_META]
 
-    oct_dirs = sorted(
-        d for d in os.listdir(os.path.join(VAULT, "System/Wiki/October-Archive"))
-        if os.path.isdir(os.path.join(VAULT, "System/Wiki/October-Archive", d))
-    )
+    oct_root = VAULT / "System/Wiki/October-Archive"
+    oct_dirs = sorted(p.name for p in oct_root.iterdir() if p.is_dir())
 
     parts = [
         """---
@@ -274,7 +267,7 @@ def bucket_raw(files):
     groups = {name: [] for name, _ in RAW_BUCKETS}
     other = []
     for f in files:
-        stem = os.path.basename(f)[:-3]
+        stem = VaultPath(f).name[:-3]
         for name, pat in RAW_BUCKETS:
             if pat.search(stem):
                 groups[name].append(f)
@@ -379,15 +372,14 @@ directly in `System/Wiki/`.
         "policy": "Policy tracker output",
         "podcasts": "Podcast transcription output",
     }
-    raw_base = os.path.join(VAULT, "Knowledge/00-Raw")
-    discovered = sorted(d for d in os.listdir(raw_base)
-                        if os.path.isdir(os.path.join(raw_base, d)))
+    raw_base = VAULT / "Knowledge/00-Raw"
+    discovered = sorted(p.name for p in raw_base.iterdir() if p.is_dir())
     for sub in discovered:
         label = labels.get(sub, "Captures filed under this collection")
         files = listdir_md(f"Knowledge/00-Raw/{sub}")
         if not files:
             continue
-        idx = [f for f in files if os.path.basename(f) in ("_index.md", "README.md")]
+        idx = [f for f in files if VaultPath(f).name in ("_index.md", "README.md")]
         parts.append(f"#### {sub}/ ({len(files)})\n\n{label}.\n\n")
         if idx:
             parts.append(entry(idx[0]) + "\n")
@@ -422,6 +414,7 @@ def main(argv):
               ("Knowledge MOC.md", build_knowledge_moc())]]
 
     if not install:
+        # FS exception: the review output dir is local, not inside the vault.
         os.makedirs(out, exist_ok=True)
         for name, text in built:
             p = os.path.join(out, name)
@@ -433,10 +426,10 @@ def main(argv):
 
     changed = 0
     for name, text in built:
-        dest = os.path.join(VAULT, TARGETS[name])
+        dest = VAULT / TARGETS[name]
         try:
-            current = open(dest, encoding="utf-8").read()
-        except OSError:
+            current = dest.read_text(encoding="utf-8")
+        except VaultMCPError:
             current = None
         if current == text:
             print(f"unchanged: {TARGETS[name]}")
@@ -445,12 +438,10 @@ def main(argv):
         # the file, this is the clobbered version, not the good one — the point is
         # to leave evidence of what happened, not to restore from here.
         if current is not None:
-            bak = os.path.join(VAULT, "System/Backups/indexes",
-                               f"{name}.replaced-{TODAY}")
-            os.makedirs(os.path.dirname(bak), exist_ok=True)
-            shutil.copy2(dest, bak)
-        open(dest, "w", encoding="utf-8").write(text)
-        os.chmod(dest, 0o644)  # remote sync writes 0600; keep it readable
+            bak = VAULT / "System/Backups/indexes" / f"{name}.replaced-{TODAY}"
+            bak.write_text(current, encoding="utf-8")  # MCP write creates parents
+        dest.write_text(text, encoding="utf-8")
+        # FS exception: MCP has no chmod; file mode is left to the vault sync.
         delta = "" if current is None else f" (was {len(current.splitlines())} lines)"
         print(f"installed: {TARGETS[name]} — {len(text.splitlines())} lines, "
               f"{text.count('[[')} links{delta}")

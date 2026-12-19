@@ -26,9 +26,13 @@ from typing import List, Dict, Tuple, Optional
 import numpy as np
 from sentence_transformers import SentenceTransformer
 
+from vault_mcp_path import VaultPath
+
 # ── Configuration ────────────────────────────────────────────────────
 
-VAULT = Path.home() / "Documents/Obsidian Vault"
+VAULT = VaultPath("/Users/admin/Documents/Obsidian Vault")
+# FS exception: pickle index, checkpoint and meta are derived search state
+# under ~/.hermes, not vault markdown/JSON; kept on the filesystem.
 INDEX_DIR = Path.home() / ".hermes/vault-index"
 INDEX_FILE = INDEX_DIR / "vault_index_v2.pkl"
 META_FILE = INDEX_DIR / "vault_meta_v2.json"
@@ -100,7 +104,7 @@ def sentence_chunks(text: str, max_chars: int = 512) -> List[str]:
 
 # ── File Discovery ───────────────────────────────────────────────────
 
-def discover_files(checkpoint: Dict) -> Tuple[List[Path], List[Path], List[Path]]:
+def discover_files(checkpoint: Dict) -> Tuple[List[VaultPath], List[VaultPath], List[VaultPath]]:
     """
     Returns: (new_files, changed_files, deleted_files)
     """
@@ -127,7 +131,7 @@ def discover_files(checkpoint: Dict) -> Tuple[List[Path], List[Path], List[Path]
                 elif checkpoint[rel] < mtime:
                     changed_files.append(f)
     
-    deleted_files = [Path(VAULT / rel) for rel in checkpoint if rel not in current_files]
+    deleted_files = [VAULT / rel for rel in checkpoint if rel not in current_files]
     
     return new_files, changed_files, deleted_files
 

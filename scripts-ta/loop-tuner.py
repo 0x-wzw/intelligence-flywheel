@@ -35,8 +35,9 @@ if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
 from hermes_feeds import CYCLE, frontmatter_block, write_health
+from vault_mcp_path import VaultPath
 
-VAULT = Path("/Users/admin/Documents/Obsidian Vault")
+VAULT = VaultPath("/Users/admin/Documents/Obsidian Vault")
 SYSTEM = VAULT / "System"
 REPORTS = VAULT / "Knowledge" / "20-Reports"
 TUNING_PATH = Path(_SCRIPTS_DIR) / "loop-tuning.json"
@@ -63,10 +64,10 @@ SIGNAL_RATIO_TARGET = 15.0
 DIVERSITY_TARGET = 7.0
 
 
-def _read_json(path: Path):
+def _read_json(path):
     try:
         return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except Exception:
         return None
 
 
@@ -233,8 +234,9 @@ def main():
     bias_h = _read_json(SYSTEM / HEALTH_NAMES["bias"])
 
     # Latest weekly report paths (for detail + host parsing)
-    latest_sn = Path(str(sn_h.get("output", ""))) if sn_h else None
-    latest_bias = Path(str(bias_h.get("output", ""))) if bias_h else None
+    # Health "output" values are vault-relative after the MCP migration.
+    latest_sn = VaultPath(str(sn_h.get("output", ""))) if sn_h else None
+    latest_bias = VaultPath(str(bias_h.get("output", ""))) if bias_h else None
     sn_text = latest_sn.read_text(errors="ignore") if latest_sn and latest_sn.exists() else ""
     bias_text = latest_bias.read_text(errors="ignore") if latest_bias and latest_bias.exists() else ""
 

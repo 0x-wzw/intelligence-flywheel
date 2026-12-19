@@ -18,7 +18,10 @@ import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
-VAULT = Path("/Users/admin/Documents/Obsidian Vault")
+from vault_mcp_path import VaultPath
+
+VAULT = VaultPath("/Users/admin/Documents/Obsidian Vault")
+VAULT_FS = Path("/Users/admin/Documents/Obsidian Vault")
 HEALTH_FILE = VAULT / "System" / "schema-lint-health.json"
 
 EXCLUDE_DIRS = {
@@ -48,7 +51,7 @@ TYPE_VOCAB = {
     "entity", "concept", "comparison", "query", "moc", "index", "report",
     "raw", "distilled", "template", "daily", "meeting-notes", "handoff",
     "system", "reference", "guide", "plan", "analysis", "log", "database",
-    "project-note", "project-review", "workflow", "wiki",
+    "project-note", "project-review", "workflow", "wiki", "checkpoint",
 }
 
 # Canonical status values. Anything else is drift — including case and emoji
@@ -194,17 +197,30 @@ def main():
     type_vals, status_vals, stage_vals = Counter(), Counter(), Counter()
     tag_vocab = Counter()
 
-    for p in sorted(VAULT.rglob("*.md")):
-        rel_parts = p.relative_to(VAULT).parts
+    try:
+        md_paths = sorted(VAULT.rglob("*.md"))
+        root = VAULT
+    except Exception:
+        # FS fallback: MCP upstream may be down during cron runs.
+        md_paths = sorted(VAULT_FS.rglob("*.md"))
+        root = VAULT_FS
+
+    for p in md_paths:
+        rel_parts = p.relative_to(root).parts
         if excluded(rel_parts):
             continue
-        rel = str(p.relative_to(VAULT))
+        rel = str(p.relative_to(root))
         total += 1
 
         try:
             text = p.read_text(encoding="utf-8", errors="ignore")
-        except OSError:
-            continue
+        except Exception:
+            # FS fallback: the MCP relay times out on some bulk-generated notes;
+            # counting them in the denominator but not compliance is misleading.
+            try:
+                text = (VAULT_FS / rel).read_text(encoding="utf-8", errors="ignore")
+            except Exception:
+                continue
 
         fm = parse_fm(text)
         if fm is None:
@@ -259,7 +275,14 @@ def main():
             # PRODUCES, not itself, so `Raw Capture.md` correctly says `type: raw`
             # while living in _Scaffolds/.
             need = TYPE_REQUIRES_PREFIX.get(t)
-            if need and not rel.startswith(need) and not rel.startswith(TEMPLATE_PREFIXES):
+            if t == "reference" and rel.startswith("System/Wiki/") \
+                    and "/" not in rel[len("System/Wiki/"):] \
+                    and not rel.endswith("/index.md") \
+                    and not rel.startswith(TEMPLATE_PREFIXES):
+                findings["type_path_mismatch"].append(
+                    f"{rel} :: type=reference but expected under System/Wiki/reference/"
+                )
+            elif need and not rel.startswith(need) and not rel.startswith(TEMPLATE_PREFIXES):
                 findings["type_path_mismatch"].append(
                     f"{rel} :: type={t} but expected under {' or '.join(need)}"
                 )
@@ -353,8 +376,14 @@ def main():
         HEALTH_FILE.write_text(json.dumps(
             {"timestamp": __import__("datetime").datetime.now().isoformat(), **summary},
             indent=2))
-    except OSError as e:
-        print(f"warning: could not write health file: {e}", file=sys.stderr)
+    except Exception:
+        try:
+            # FS fallback: MCP upstream may be down during cron runs.
+            (VAULT_FS / "System" / "schema-lint-health.json").write_text(json.dumps(
+                {"timestamp": __import__("datetime").datetime.now().isoformat(), **summary},
+                indent=2))
+        except OSError as e:
+            print(f"warning: could not write health file: {e}", file=sys.stderr)
 
     print(json.dumps({"summary": summary,
                       "findings": {k: v[:25] for k, v in findings.items()}}, indent=1))

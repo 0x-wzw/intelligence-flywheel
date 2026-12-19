@@ -12,19 +12,108 @@ Usage:
 """
 
 import json
+import os
 import pickle
 import re
 import sys
 import time
 from pathlib import Path
 from datetime import datetime
+from typing import Dict
 
 import numpy as np
 
-VAULT = Path.home() / "Documents/Obsidian Vault"
+from vault_mcp_path import VaultPath
+
+VAULT = VaultPath("/Users/admin/Documents/Obsidian Vault")
+# FS exception: derived pickle index + checkpoint are search state under
+# ~/.hermes, not vault markdown/JSON; kept on the filesystem.
 INDEX_DIR = Path.home() / ".hermes/vault-index"
 INDEX_FILE = INDEX_DIR / "auto_index.pkl"
 CHECK_FILE = INDEX_DIR / "auto_checkpoint.json"
+
+# ── Retrieval policy (T09 / T13) ───────────────────────────────────────
+# Declarative, tunable ranking policy. Ranking multiplies the base cosine
+# similarity by the multiplier selected here; a 0.0 multiplier excludes the
+# entry. Keeping this as data (not inline conditionals) means the policy lives
+# in one place and is shared with vault_retriever.retrieve_context().
+RETRIEVAL_POLICY = {
+    # A "raw note" is one whose frontmatter type is `raw_type` OR whose path
+    # sits under one of `raw_path_prefixes`.
+    "raw_type": "raw",
+    "raw_path_prefixes": ("Knowledge/00-Raw/", "Inbox/Notion/"),
+    # Unprocessed / archived raw notes are excluded by default (weight 0.0).
+    # Set to a small positive float (e.g. 0.15) to down-weight instead.
+    "excluded_statuses": {"unprocessed", "archived"},
+    "raw_status_weight": 0.0,
+    # High-value tiers get a multiplicative score boost.
+    "boost_paths": {
+        "System/Wiki/": 1.35,
+        "Knowledge/30-Distilled/": 1.30,
+        "Knowledge/20-Reports/": 1.25,
+    },
+    # Bulk raw streams get down-weighted rather than restructured.
+    "downweight_paths": {
+        "Knowledge/00-Raw/trends": 0.55,
+        "Knowledge/00-Raw/Documents": 0.55,
+        "Inbox/Notion": 0.60,
+    },
+}
+
+
+def _index_frontmatter(text: str) -> Dict[str, str]:
+    """Parse the flat `type`/`status`/`domain` fields from a note's YAML
+    frontmatter. Dependency-free and tolerant of malformed YAML: indexing must
+    never fail because of a badly-formed note. Only the three retrieval-
+    relevant keys are kept."""
+    meta = {"type": "", "status": "", "domain": ""}
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return meta
+    for line in lines[1:]:
+        if line.strip() == "---":
+            break
+        if ":" not in line or line.startswith((" ", "-")):
+            continue
+        key, value = line.split(":", 1)
+        key = key.strip()
+        if key in meta:
+            meta[key] = value.strip().strip("\"'").lower()
+    return meta
+
+
+def score_multiplier(entry: Dict) -> float:
+    """Policy multiplier for an index entry; 0.0 means exclude the entry.
+
+    Pure over `path` + optional frontmatter metadata. Legacy pickle entries
+    have no meta keys, so they skip status exclusion but still receive path
+    boost/down-weight — old indexes stay usable (backward compatible).
+    """
+    path = str(entry.get("path", "")).replace("\\", "/")
+    status = str(entry.get("status", "") or "").lower()
+    ntype = str(entry.get("type", "") or "").lower()
+
+    mult = 1.0
+    is_raw = (
+        ntype == RETRIEVAL_POLICY["raw_type"]
+        or any(path.startswith(p) for p in RETRIEVAL_POLICY["raw_path_prefixes"])
+    )
+    if is_raw and status in RETRIEVAL_POLICY["excluded_statuses"]:
+        mult *= RETRIEVAL_POLICY["raw_status_weight"]
+        if mult <= 0.0:
+            return 0.0
+
+    for prefix, boost in RETRIEVAL_POLICY["boost_paths"].items():
+        if path.startswith(prefix):
+            mult *= boost
+            break
+
+    for prefix, weight in RETRIEVAL_POLICY["downweight_paths"].items():
+        if path.startswith(prefix):
+            mult *= weight
+            break
+
+    return mult
 
 # ── Fast Model Loading ─────────────────────────────────────────────────
 
@@ -134,26 +223,56 @@ def _is_excluded(rel_parts) -> bool:
 
 
 def get_files(checkpoint):
-    """Get new/changed files since last index, across the whole vault."""
+    """Get new/changed files since last index, across the whole vault.
+
+    FS exception: this is a derived-index bulk metadata scan over thousands
+    of notes. Going through the MCP bridge here costs several round-trips per
+    note (>5 min for the scan alone) and was the reason every rebuild got
+    killed mid-flight. Read-only filesystem metadata is equivalent for this
+    state; MCP remains the write path for vault notes.
+    """
     files = []
+    root = Path("/Users/admin/Documents/Obsidian Vault")
+    if not root.is_dir():
+        # Local mount missing — fall back to the slower MCP-backed walk.
+        for f in VAULT.rglob("*"):
+            if f.suffix not in {".md", ".txt"} or not f.is_file():
+                continue
+            rel_path = f.relative_to(VAULT)
+            if _is_excluded(rel_path.parts):
+                continue
+            st = f.stat()
+            if st.st_size > 5 * 1024 * 1024:
+                continue
+            rel = str(rel_path)
+            if rel not in checkpoint or checkpoint[rel] < st.st_mtime:
+                files.append(f)
+        return files
 
-    for f in VAULT.rglob("*"):
-        if f.suffix not in {".md", ".txt"}:
+    for path in root.rglob("*"):
+        if not path.is_file() or path.suffix not in {".md", ".txt"}:
             continue
-        if not f.is_file():
-            continue
-
-        rel_path = f.relative_to(VAULT)
+        rel_path = path.relative_to(root)
         if _is_excluded(rel_path.parts):
             continue
-        if f.stat().st_size > 5 * 1024 * 1024:
+        st = path.stat()
+        if st.st_size > 5 * 1024 * 1024:
             continue
-
         rel = str(rel_path)
-        mtime = f.stat().st_mtime
-
-        if rel not in checkpoint or checkpoint[rel] < mtime:
-            files.append(f)
+        if rel not in checkpoint or checkpoint[rel] < st.st_mtime:
+            # FS exception: skip notes the retrieval policy excludes anyway
+            # (raw + unprocessed/archived). They can never surface in search,
+            # and they dominate the byte count of the bulk scan. Mark them in
+            # the checkpoint so a later mtime change does not re-queue them.
+            try:
+                head = path.read_text(errors='ignore')[:4000]
+                meta = _index_frontmatter(head)
+                if score_multiplier({"path": rel, **meta}) == 0.0:
+                    checkpoint[rel] = st.st_mtime
+                    continue
+            except OSError:
+                pass
+            files.append(VAULT / rel)
 
     return files
 
@@ -186,13 +305,17 @@ def build_index():
     # Guard: if the vault root is missing (volume not mounted, path changed)
     # every path would look deleted and the whole index would be wiped.
     # Prune nothing.
-    if not VAULT.is_dir():
+    vault_fs = Path("/Users/admin/Documents/Obsidian Vault")
+    if not vault_fs.is_dir():
         print(f"⚠️  Vault not found at {VAULT} — skipping prune to avoid wiping the index")
         removed = []
     else:
+        # FS exception: existence checks for the derived-index prune are
+        # read-only metadata; thousands of MCP exists() calls made the scan
+        # take minutes. MCP stays the write path for vault notes.
         removed = [
             rel for rel in checkpoint
-            if not (VAULT / rel).exists()
+            if not (vault_fs / rel).exists()
             or _is_excluded(Path(rel).parts)
         ]
     if removed:
@@ -200,10 +323,13 @@ def build_index():
         docs = [d for d in docs if d['path'] not in gone]
         for rel in removed:
             del checkpoint[rel]
-        print(f"🗑️  Dropped {len(removed)} deleted file(s) from the index")
+        print(f"🗑️  Dropped {len(removed)} deleted file(s) from the index", flush=True)
 
     # Get files to index
     files = get_files(checkpoint)
+    batch_cap = int(os.environ.get("VAULT_INDEX_BATCH", "0") or 0)
+    if batch_cap > 0:
+        files = files[:batch_cap]
     if not files:
         if removed:
             # Still persist the pruning — returning early here would silently
@@ -217,26 +343,56 @@ def build_index():
         print("✅ Index is up to date")
         return
 
-    print(f"📚 Indexing {len(files)} new/changed files...")
-    
+    print(f"📚 Indexing {len(files)} new/changed files...", flush=True)
+
+    def _save():
+        # Atomic replace: a killed writer must never leave a truncated pickle.
+        tmp_idx = INDEX_FILE.with_name(INDEX_FILE.name + ".tmp")
+        tmp_cp = CHECK_FILE.with_name(CHECK_FILE.name + ".tmp")
+        with open(tmp_idx, 'wb') as out:
+            pickle.dump(docs, out)
+        with open(tmp_cp, 'w') as out:
+            json.dump(checkpoint, out)
+        os.replace(tmp_idx, INDEX_FILE)
+        os.replace(tmp_cp, CHECK_FILE)
+
     model = load_model()
     indexed = 0
     total_chunks = 0
     
+    vault_fs = Path("/Users/admin/Documents/Obsidian Vault")
+
+    def _mtime(rel, f):
+        local = vault_fs / rel
+        if local.is_file():
+            return local.stat().st_mtime
+        return f.stat().st_mtime
+
     for f in files:
         rel = str(f.relative_to(VAULT))
-        
+        local = vault_fs / rel
+
         try:
-            text = f.read_text(errors='ignore')
+            # FS exception: the Obsidian MCP bridge on 127.0.0.1:27124 can be
+            # down while the local vault mount is fine. Indexing is read-only,
+            # so read from disk and keep MCP as the write path for notes.
+            text = (local.read_text(errors='ignore') if local.is_file()
+                    else f.read_text(errors='ignore'))
+            # Carry parsed frontmatter metadata (T09) so ranking can exclude
+            # unprocessed/archived raw notes without reading markdown at query
+            # time. Keys are always present (empty when absent) so every new
+            # entry has a uniform shape; old pickle entries omit them and are
+            # handled by score_multiplier via .get() (backward compatible).
+            fm_meta = _index_frontmatter(text)
             clean_text = clean(text)
             
             if not clean_text:
-                checkpoint[rel] = f.stat().st_mtime
+                checkpoint[rel] = _mtime(rel, f)
                 continue
             
             chunks = sentence_chunks(clean_text)
             if not chunks:
-                checkpoint[rel] = f.stat().st_mtime
+                checkpoint[rel] = _mtime(rel, f)
                 continue
             
             # Remove old chunks for this file
@@ -251,27 +407,26 @@ def build_index():
                     'text': chunk_text[:250],
                     'emb': emb.astype(np.float32),
                     'keywords': extract_keywords(chunk_text),  # For hybrid search
+                    **fm_meta,  # parsed type/status/domain for policy ranking
                 })
                 total_chunks += 1
             
-            checkpoint[rel] = f.stat().st_mtime
+            checkpoint[rel] = _mtime(rel, f)
             indexed += 1
             
             if indexed % 50 == 0:
-                print(f"  {indexed} files, {total_chunks} chunks...")
+                _save()
+                print(f"  {indexed} files, {total_chunks} chunks...", flush=True)
         
         except Exception as e:
-            print(f"  ⚠️ {rel}: {e}")
-            checkpoint[rel] = f.stat().st_mtime
+            print(f"  ⚠️ {rel}: {e}", flush=True)
+            try:
+                checkpoint[rel] = _mtime(rel, f)
+            except OSError:
+                pass
     
-    # Save
-    with open(INDEX_FILE, 'wb') as f:
-        pickle.dump(docs, f)
-    
-    with open(CHECK_FILE, 'w') as f:
-        json.dump(checkpoint, f)
-    
-    print(f"✅ Indexed {indexed} files, {len(docs)} total chunks")
+    _save()
+    print(f"✅ Indexed {indexed} files, {len(docs)} total chunks", flush=True)
 
 def search(query, top_k=5, threshold=0.20, hybrid_weight=0.3):
     """Search with hybrid semantic + keyword scoring."""
@@ -291,6 +446,12 @@ def search(query, top_k=5, threshold=0.20, hybrid_weight=0.3):
     
     results = []
     for d in docs:
+        # Retrieval policy (T09/T13): exclude down-ranked raw notes and apply
+        # tier boosts / bulk-stream down-weight to the base score. score=0.0
+        # means "exclude", so it never enters results.
+        mult = score_multiplier(d)
+        if mult <= 0.0:
+            continue
         # Semantic score
         sem_sim = float(np.dot(q_emb, d['emb']) / (np.linalg.norm(q_emb) * np.linalg.norm(d['emb'])))
         
@@ -302,8 +463,8 @@ def search(query, top_k=5, threshold=0.20, hybrid_weight=0.3):
                 overlap = len(query_keywords & chunk_kw)
                 kw_score = overlap / max(len(query_keywords), len(chunk_kw))
         
-        # Combined score
-        combined = (1 - hybrid_weight) * sem_sim + hybrid_weight * kw_score
+        # Combined score, scaled by the retrieval-policy multiplier
+        combined = ((1 - hybrid_weight) * sem_sim + hybrid_weight * kw_score) * mult
         
         if combined >= threshold:
             results.append((combined, sem_sim, kw_score, d))

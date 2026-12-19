@@ -8,13 +8,14 @@ import json, os, re, html, subprocess, sys, urllib.parse, urllib.request
 from datetime import datetime
 _SCRIPTS_DIR = os.path.dirname(os.path.abspath(__file__))
 if _SCRIPTS_DIR not in sys.path: sys.path.insert(0, _SCRIPTS_DIR)
+from vault_mcp_path import VaultPath
 from dedup import SeenUrls
 from multi_source_fetcher import fetch_with_summaries
 
 NOTION_DATABASE_ID = "39e05e4a-7c41-8110-8379-e089027e0678"
-VAULT_DIR = os.path.expanduser("~/Documents/Obsidian Vault")
-TRENDS_DIR = os.path.join(VAULT_DIR, "Knowledge", "00-Raw", "trends")
-HEALTH_LOG = os.path.join(VAULT_DIR, "System", "csuite-leadership-trends-health.json")
+VAULT_DIR = VaultPath("/Users/admin/Documents/Obsidian Vault")
+TRENDS_DIR = VAULT_DIR / "Knowledge" / "00-Raw" / "trends"
+HEALTH_LOG = VAULT_DIR / "System" / "csuite-leadership-trends-health.json"
 from hermes_feeds import frontmatter_block  # Schema v2 frontmatter, one definition
 from trend_synthesizer import synthesize as _synthesize
 from trend_contract import validate_report as _validate_report
@@ -41,6 +42,7 @@ def _get_notion_token():
                 if m and "..." not in m.group(1) and len(m.group(1)) > 40: return m.group(1)
     except: pass
     return ""
+# FS exception: Notion HTTP push + ps(1) token discovery are network/process ops, not vault I/O.
 USE_NOTION = False  # intelligence flywheel (2026-10-08): raw captures are vault-only; Notion gets DISTILLED insights via intelligence-publish.py
 
 def build_report():
@@ -56,7 +58,10 @@ def build_report():
     }
     all_data = {}
     for cat, q in queries.items():
-        items = fetch_with_summaries(q, category_key=cat, max_per_source=2, fetch_summaries=False, academic=False)
+        # Fetch a wider candidate pool (6/source): the category relevance filter
+        # in trend_contract runs AFTER fetching, so a tight pool of 2 can be
+        # fully rejected → zero-capture days (seen 2026-11-07 health check).
+        items = fetch_with_summaries(q, category_key=cat, max_per_source=6, fetch_summaries=False, academic=False)
         new = []
         for i in items:
             if i["url"] and seen.is_new(i["url"], i.get("date",""), i.get("title","")):
@@ -113,7 +118,7 @@ def save_local(report):
     Was mode "w": a second run on the same day, emptied by SeenUrls dedup,
     clobbered the first run's report. See hermes_trend_save for the evidence.
     """
-    p = os.path.join(TRENDS_DIR, f"csuite-leadership-trends-{datetime.now().strftime('%Y-%m-%d')}.md")
+    p = TRENDS_DIR / f"csuite-leadership-trends-{datetime.now().strftime('%Y-%m-%d')}.md"
     return _save_report(p, _frontmatter(), report)
 
 def main():
@@ -123,8 +128,7 @@ def main():
     save_local(report)
     _conform = _validate_report("csuite-leadership-trends", report)
     health = {"timestamp":datetime.now().isoformat(),"total_articles":total,"categories":{k:len(v) for k,v in all_data.items()},"notion_result":result,"conformant":not _conform,"contract_issues":_conform}
-    os.makedirs(os.path.dirname(HEALTH_LOG), exist_ok=True)
-    with open(HEALTH_LOG, "w") as f: json.dump(health, f, indent=2)
+    HEALTH_LOG.write_text(json.dumps(health, indent=2))
     log_dir = os.path.expanduser("~/.hermes/logs"); os.makedirs(log_dir, exist_ok=True)
     with open(os.path.join(log_dir, "csuite-trends.log"), "a") as f:
         f.write(f"{datetime.now().isoformat()} | articles={total} categories={len(all_data)} notion={'ok' if '✅' in result else 'fail'}\n")

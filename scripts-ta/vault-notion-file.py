@@ -25,11 +25,16 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
+from pathlib import Path
 
-VAULT = "/Users/admin/Documents/Obsidian Vault"
+from vault_mcp_path import VaultPath, client
+
+VAULT = VaultPath("/Users/admin/Documents/Obsidian Vault")
+# FS exception: git has no MCP equivalent; subprocess needs a real working
+# directory for the undo point. Vault content I/O goes through MCP.
+VAULT_FS = Path("/Users/admin/Documents/Obsidian Vault")
 INBOX = "Inbox/Notion"
 AUDIT = os.path.expanduser("~/.hermes/logs/notion-file.log")
 MIN_BODY = 200          # below this a note is a stub, not content worth filing
@@ -52,10 +57,10 @@ RULES = [
 ]
 
 
-def read(path):
+def read(path: VaultPath):
     try:
-        return open(path, encoding="utf-8", errors="ignore").read()
-    except OSError:
+        return path.read_text(errors="ignore")
+    except Exception:
         return None
 
 
@@ -103,31 +108,28 @@ def main():
     args = ap.parse_args()
     wanted = {s.strip() for s in args.only.split(",") if s.strip()}
 
-    os.chdir(VAULT)
-    head = subprocess.run(["git", "rev-parse", "--short", "HEAD"],
+    head = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=VAULT_FS,
                           capture_output=True, text=True).stdout.strip() or "unknown"
 
     # Everything already filed elsewhere, so we never re-file a duplicate.
     filed = set()
-    for root, dirs, files in os.walk(VAULT):
-        dirs[:] = [d for d in dirs if not d.startswith(".")]
-        for f in files:
-            if not f.endswith(".md"):
-                continue
-            rel = os.path.relpath(os.path.join(root, f), VAULT)
-            if rel.startswith("Inbox/") or rel.startswith("System/Backups"):
-                continue
-            t = read(os.path.join(root, f))
-            if t:
-                k = body_key(t)
-                if k:
-                    filed.add(k)
+    for p in VAULT.walk():
+        if not p.name.endswith(".md"):
+            continue
+        rel = str(p)
+        if rel.startswith("Inbox/") or rel.startswith("System/Backups"):
+            continue
+        t = read(p)
+        if t:
+            k = body_key(t)
+            if k:
+                filed.add(k)
 
     plan, stubs, unmatched_rule, dupes = [], [], [], []
-    for f in sorted(os.listdir(INBOX)):
+    for src in sorted((VAULT / INBOX).iterdir()):
+        f = src.name
         if not f.endswith(".md"):
             continue
-        src = os.path.join(INBOX, f)
         text = read(src)
         if text is None:
             continue
@@ -143,7 +145,7 @@ def main():
                 if wanted and bucket not in wanted:
                     break
                 plan.append({"bucket": bucket, "src": src,
-                             "dst": os.path.join(dest, f), "type": typ, "domain": dom})
+                             "dst": VAULT / dest / f, "type": typ, "domain": dom})
                 break
         else:
             unmatched_rule.append(f)
@@ -152,21 +154,20 @@ def main():
     if args.apply:
         for p in plan:
             dst = p["dst"]
-            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            dst.parent.mkdir(parents=True, exist_ok=True)
             text = read(p["src"])
             fm, body = split_fm(text)
             new = rebuild_fm(fm, p["type"], p["domain"]) + body.lstrip("\n")
-            if os.path.exists(dst):
+            if dst.exists():
                 if body_key(read(dst)) == body_key(text):
-                    os.remove(p["src"])          # already filed identically
+                    client().delete(str(p["src"]))  # already filed identically
                     p["result"] = "duplicate at destination — inbox copy removed"
                 else:
                     p["result"] = "ANOMALY destination differs — left in inbox"
                     anomalies += 1
                 continue
-            with open(dst, "w", encoding="utf-8") as fh:
-                fh.write(new)
-            os.remove(p["src"])
+            dst.write_text(new)
+            client().delete(str(p["src"]))
             p["result"] = "filed"
             moved += 1
 
@@ -199,7 +200,7 @@ def main():
         else:
             print("\n  sample:")
             for p in plan[:8]:
-                print(f"    {os.path.basename(p['src'])[:52]}")
+                print(f"    {p['src'].name[:52]}")
                 print(f"      -> {p['dst']}")
             print("\n  re-run with --apply")
 
@@ -208,8 +209,8 @@ def main():
             fh.write(f"{datetime.datetime.now():%Y-%m-%d %H:%M:%S} [apply] "
                      f"filed={moved} anomalies={anomalies} head_before={head} "
                      f"buckets={by_bucket}\n")
-        print(f"  undo: git -C '{VAULT}' checkout {head} -- '{INBOX}' && "
-              f"git -C '{VAULT}' clean -fd")
+        print(f"  undo: git -C '{VAULT_FS}' checkout {head} -- '{INBOX}' && "
+              f"git -C '{VAULT_FS}' clean -fd")
     return 0
 
 

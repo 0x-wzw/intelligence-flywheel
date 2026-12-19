@@ -34,7 +34,7 @@ if not API_KEY:
                     API_KEY = line.split("=", 1)[1].strip().strip('"')
                     break
 
-BASE_URL = "https://api.firecrawl.dev/v1"
+BASE_URL = "https://api.firecrawl.dev/v2"
 HEADERS = {
     "Content-Type": "application/json",
     "Authorization": f"Bearer {API_KEY}",
@@ -47,9 +47,10 @@ def scrape_url(url: str, page_options: dict = None, timeout: int = 60) -> dict:
     if not API_KEY:
         return {"error": "FIRECRAWL_API_KEY not set"}
     
-    payload = {"url": url}
+    payload = {"url": url, "formats": ["markdown"]}
     if page_options:
-        payload["pageOptions"] = page_options
+        # v2 removed the v1 `pageOptions` wrapper; options are flat top-level keys.
+        payload.update(page_options)
     
     try:
         resp = requests.post(

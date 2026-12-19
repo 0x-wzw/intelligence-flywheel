@@ -27,13 +27,15 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+from vault_mcp_path import VaultPath
+
 _SCRIPTS_DIR = os.path.dirname(os.path.abspath(__file__))
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
-from hermes_feeds import CYCLE, authorship_tag, frontmatter_block, write_health
+from hermes_feeds import CYCLE, frontmatter_block, write_health
 
-VAULT = Path("/Users/admin/Documents/Obsidian Vault")
+VAULT = VaultPath("/Users/admin/Documents/Obsidian Vault")
 RAW = VAULT / "Knowledge" / "00-Raw"
 REPORTS = VAULT / "Knowledge" / "20-Reports"
 DAILY = VAULT / "Daily"
@@ -333,14 +335,18 @@ def append_to_daily_note(day: str, producers: int, items: int, synth: bool) -> P
              f"{items} items, synthesis {'✅' if synth else '❌'}. "
              f"[[Knowledge/20-Reports/Daily-Intelligence-Brief-{day}|Brief]]\n")
     if daily_path.exists():
-        with open(daily_path, "a", encoding="utf-8") as f:
-            f.write(entry)
+        daily_path.append_text(entry)
     else:
         # Create a minimal daily note conforming to Schema v2.
-        fm = (f"---\ndate: {day}\ntype: daily\ntags: [daily, {authorship_tag()}]\n---\n\n"
-              f"## Tasks\n\n## Log\n")
-        with open(daily_path, "w", encoding="utf-8") as f:
-            f.write(fm + entry)
+        fm = frontmatter_block(
+            day,
+            ["daily"],
+            note_type="daily",
+            status="unprocessed",
+            domain="knowledge",
+            extra={"date": day},
+        )
+        daily_path.write_text(fm + "\n## Tasks\n\n## Log\n" + entry)
     return daily_path
 
 

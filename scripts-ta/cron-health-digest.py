@@ -14,10 +14,14 @@ Run daily (e.g. 05:30) via Hermes cron as a no-agent script.
 import json
 import sys
 from datetime import datetime
-from pathlib import Path
 
-VAULT = Path.home() / "Documents/Obsidian Vault"
+from vault_mcp_path import VaultPath
+
+VAULT = VaultPath("/Users/admin/Documents/Obsidian Vault")
 SYSTEM = VAULT / "System"
+# Hidden vault dotfiles (e.g. System/.schema-lint-health-prev.json) are not
+# read here: the '*-health.json' glob never matches them, and Obsidian's MCP
+# API cannot address dotfiles. No rename was needed for this batch.
 STALE_HOURS = 26  # longest DAILY cron interval is 24h; >26h since last write = missed
 # Jobs that run WEEKLY (Sundays) — their health files legitimately go 150h+
 # between writes, so they must not trip the daily stale threshold.
@@ -50,7 +54,7 @@ def _age_hours(ts_iso: str) -> float | None:
         return None
 
 
-def _summarize(p: Path) -> dict:
+def _summarize(p: VaultPath) -> dict:
     try:
         data = json.loads(p.read_text())
     except Exception as e:

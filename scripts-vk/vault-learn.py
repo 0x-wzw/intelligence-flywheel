@@ -19,8 +19,10 @@ import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from vault_mcp_path import VaultPath
+
 HOME = Path.home()
-VAULT = HOME / "Documents" / "Obsidian Vault"
+VAULT = VaultPath(HOME / "Documents" / "Obsidian Vault")
 DAILY = VAULT / "Daily"
 SYSTEM = VAULT / "System"
 HERMES = HOME / ".hermes"
@@ -30,7 +32,9 @@ SCRIPTS = [HERMES / "profiles" / "vaultkeeper" / "scripts" / "vault-daily.py",
            HERMES / "scripts" / "vault-daily.py"]
 MEMORY = HERMES / "profiles" / "vaultkeeper" / "memories" / "MEMORY.md"
 HEALTH = SYSTEM / "schema-lint-health.json"
-HEALTH_PREV = SYSTEM / ".schema-lint-health-prev.json"
+# Dotfiles are invisible to Obsidian's REST/MCP API; this snapshot was renamed
+# to a visible filename so the daily regression check can run entirely via MCP.
+HEALTH_PREV = SYSTEM / "schema-lint-health-prev.json"
 
 MAX_MEMORY_CHARS = 12000  # keep MEMORY.md compact like the agent kept it
 

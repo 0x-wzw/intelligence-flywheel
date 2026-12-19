@@ -36,23 +36,14 @@ if _SCRIPTS_DIR not in sys.path:
 
 from dedup import SeenUrls
 
-VAULT_DIR = os.path.expanduser("~/Documents/Obsidian Vault")
-from hermes_feeds import authorship_tag  # single source for the authorship tag
+from vault_mcp_path import VaultPath
 
-TRENDS_DIR = os.path.join(VAULT_DIR, "Knowledge", "00-Raw", "trends")
-HEALTH_LOG = os.path.join(VAULT_DIR, "System", "llm-learning-scan-health.json")
-MOC_PATH = os.path.join(VAULT_DIR, "Personal", "Projects", "🧠 LLM Learning & Research.md")
+VAULT_DIR = VaultPath("/Users/admin/Documents/Obsidian Vault")
+from hermes_feeds import frontmatter_block  # single source for vault frontmatter
 
-FRONTMATTER = """---
-title: LLM Learning & Research Scan — {date}
-type: raw
-domain: knowledge
-status: unprocessed
-cycle: 2026-Q4
-created: {date}
-tags: [raw, trends, llm, learning, research, {author}]
----
-"""
+TRENDS_DIR = VAULT_DIR / "Knowledge" / "00-Raw" / "trends"
+HEALTH_LOG = VAULT_DIR / "System" / "llm-learning-scan-health.json"
+MOC_PATH = VAULT_DIR / "Personal" / "Projects" / "🧠 LLM Learning & Research.md"
 
 # ── Query Categories ─────────────────────────────────────────────────
 QUERIES = {
@@ -163,7 +154,13 @@ def build_report():
     seen.save()
 
     today = datetime.now().strftime("%Y-%m-%d")
-    report = FRONTMATTER.format(date=today, author=authorship_tag())
+    report = frontmatter_block(
+        f"LLM Learning & Research Scan — {today}",
+        ["raw", "trends", "llm", "learning", "research"],
+        note_type="raw",
+        status="unprocessed",
+        domain="knowledge",
+    )
     report += f"# 🧠 LLM Learning & Research Scan — {today}\n\n"
     report += f"> Daily continuous-learning scan for LLM topics. Feeds the [[🧠 LLM Learning & Research]] MOC.\n\n"
 
@@ -201,12 +198,11 @@ def build_report():
 
 def save_report(report):
     """Save report to vault trends directory."""
-    os.makedirs(TRENDS_DIR, exist_ok=True)
+    TRENDS_DIR.mkdir(parents=True, exist_ok=True)
     today = datetime.now().strftime("%Y-%m-%d")
-    path = os.path.join(TRENDS_DIR, f"llm-learning-scan-{today}.md")
-    with open(path, "w") as f:
-        f.write(report)
-    return path
+    path = TRENDS_DIR / f"llm-learning-scan-{today}.md"
+    path.write_text(report)
+    return str(path)
 
 
 def check_moc_links():
@@ -214,8 +210,7 @@ def check_moc_links():
     today = datetime.now().strftime("%Y-%m-%d")
     scan_name = f"llm-learning-scan-{today}"
     try:
-        with open(MOC_PATH, "r") as f:
-            moc_content = f.read()
+        moc_content = MOC_PATH.read_text()
         if scan_name not in moc_content:
             # Append a link under the AI Research section
             link_line = f"- [[Knowledge/00-Raw/trends/{scan_name}|LLM Scan — {today}]]\n"
@@ -228,8 +223,7 @@ def check_moc_links():
             else:
                 # Append at end
                 moc_content += f"\n## Daily Scans\n{link_line}\n"
-            with open(MOC_PATH, "w") as f:
-                f.write(moc_content)
+            MOC_PATH.write_text(moc_content)
             return f"Added link to MOC"
     except Exception as e:
         return f"MOC update skipped: {e}"
@@ -249,9 +243,8 @@ def main():
         "report_path": saved,
         "moc_status": moc_status,
     }
-    os.makedirs(os.path.dirname(HEALTH_LOG), exist_ok=True)
-    with open(HEALTH_LOG, "w") as f:
-        json.dump(health, f, indent=2)
+    HEALTH_LOG.parent.mkdir(parents=True, exist_ok=True)
+    HEALTH_LOG.write_text(json.dumps(health, indent=2))
 
     print(f"🧠 LLM Learning & Research Scan — {datetime.now().strftime('%Y-%m-%d %H:%M')}")
     print(f"  📰 {total} new items")

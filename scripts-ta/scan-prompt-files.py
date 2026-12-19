@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Refined scan: only genuine generic ChatGPT/prompt/marketing templates."""
-import os
+from vault_mcp_path import VaultPath
 
-NOTION_DIR = "/Users/admin/Documents/Obsidian Vault/Inbox/Notion"
-os.chdir(NOTION_DIR)
+NOTION_DIR = VaultPath("/Users/admin/Documents/Obsidian Vault/Inbox/Notion")
 
 # These are the actual generic prompt/marketing templates (not business docs)
 # Manually curated from the 210 candidates
@@ -254,9 +253,9 @@ templates = [
     "networking-and-relationship-building.md",
 ]
 
-# Verify which exist
-existing = [f for f in templates if os.path.isfile(f)]
-missing = [f for f in templates if not os.path.isfile(f)]
+# Verify which exist — visible vault markdown via MCP (no os.chdir needed).
+existing = [f for f in templates if (NOTION_DIR / f).exists()]
+missing = [f for f in templates if not (NOTION_DIR / f).exists()]
 
 print(f"Total identified: {len(templates)}")
 print(f"Existing: {len(existing)}")

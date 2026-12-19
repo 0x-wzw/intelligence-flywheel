@@ -29,8 +29,14 @@ import os
 import re
 import subprocess
 import sys
+from pathlib import Path
 
-VAULT = "/Users/admin/Documents/Obsidian Vault"
+from vault_mcp_path import VaultPath, client
+
+VAULT = VaultPath("/Users/admin/Documents/Obsidian Vault")
+# FS exception: git has no MCP equivalent; subprocess needs a real working
+# directory to record the undo point. Vault content I/O goes through MCP.
+VAULT_FS = Path("/Users/admin/Documents/Obsidian Vault")
 INBOX = "Inbox/Notion"
 AUDIT_LOG = os.path.expanduser("~/.hermes/logs/notion-dedupe.log")
 MANIFEST = os.path.expanduser("~/.hermes/logs/notion-dedupe-manifest.json")
@@ -50,8 +56,8 @@ def body_hash(path):
     """Hash the body with frontmatter stripped — the Notion export and the filed copy
     carry different frontmatter (sync ids, tags) for identical content."""
     try:
-        text = open(path, encoding="utf-8", errors="ignore").read()
-    except OSError:
+        text = path.read_text(errors="ignore")
+    except Exception:
         return None
     body = FM_RE.sub("", text)
     body = re.sub(r"\s+", " ", body).strip().lower()
@@ -69,21 +75,20 @@ def is_valid_home(rel):
 def build_pipeline_map():
     """rel-path -> body hash for every candidate survivor outside the inbox."""
     out = {}
-    for root, dirs, files in os.walk(VAULT):
-        dirs[:] = [d for d in dirs if not d.startswith(".")]
-        for f in files:
-            if not f.endswith(".md"):
-                continue
-            full = os.path.join(root, f)
-            rel = os.path.relpath(full, VAULT)
-            if not is_valid_home(rel):
-                continue
-            h = body_hash(full)
-            if h:
-                # Deterministic winner if the content is filed in several places.
-                prev = out.get(h)
-                if prev is None or rel < prev:
-                    out[h] = rel
+    # VaultPath.walk() lists through MCP; hidden dotfolders are invisible to
+    # Obsidian's API, so they are excluded automatically.
+    for p in VAULT.walk():
+        if not p.name.endswith(".md"):
+            continue
+        rel = str(p)
+        if not is_valid_home(rel):
+            continue
+        h = body_hash(p)
+        if h:
+            # Deterministic winner if the content is filed in several places.
+            prev = out.get(h)
+            if prev is None or rel < prev:
+                out[h] = rel
     return out
 
 
@@ -94,32 +99,32 @@ def main():
     ap.add_argument("--limit", type=int, default=0, help="cap deletions (testing)")
     args = ap.parse_args()
 
-    os.chdir(VAULT)
-    inbox_dir = os.path.join(VAULT, INBOX)
-    if not os.path.isdir(inbox_dir):
+    inbox_dir = VAULT / INBOX
+    if not inbox_dir.is_dir():
         sys.exit(f"not found: {inbox_dir}")
 
     # Record the undo point. git is the safety net for these deletions.
-    head = subprocess.run(["git", "rev-parse", "--short", "HEAD"],
+    head = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=VAULT_FS,
                           capture_output=True, text=True).stdout.strip() or "unknown"
-    dirty = bool(subprocess.run(["git", "status", "--porcelain"],
+    dirty = bool(subprocess.run(["git", "status", "--porcelain"], cwd=VAULT_FS,
                                 capture_output=True, text=True).stdout.strip())
 
     pipeline = build_pipeline_map()
     dupes, skipped_short, no_match = [], 0, 0
 
-    for f in sorted(os.listdir(inbox_dir)):
+    for p in sorted(inbox_dir.iterdir()):
+        f = p.name
         if not f.endswith(".md"):
             continue
         rel = f"{INBOX}/{f}"
-        h = body_hash(os.path.join(VAULT, rel))
+        h = body_hash(p)
         if h is None:
             skipped_short += 1
             continue
         survivor = pipeline.get(h)
         if survivor:
             dupes.append({"delete": rel, "survivor": survivor,
-                          "bytes": os.path.getsize(os.path.join(VAULT, rel))})
+                          "bytes": p.stat().st_size})
         else:
             no_match += 1
 
@@ -129,21 +134,21 @@ def main():
     deleted = []
     if args.apply:
         for d in dupes:
-            src = os.path.join(VAULT, d["delete"])
-            sur = os.path.join(VAULT, d["survivor"])
+            src = VAULT / d["delete"]
+            sur = VAULT / d["survivor"]
             # Re-verify at delete time: the survivor must still exist and still match.
             # A concurrent writer could have changed either file since the scan.
-            if not os.path.exists(sur):
+            if not sur.exists():
                 d["result"] = "SKIPPED survivor vanished"
                 continue
             if body_hash(src) != body_hash(sur):
                 d["result"] = "SKIPPED no longer identical"
                 continue
             try:
-                os.remove(src)
+                client().delete(str(src))
                 d["result"] = "deleted"
                 deleted.append(d)
-            except OSError as e:
+            except Exception as e:
                 d["result"] = f"ERROR {e}"
 
     by_home = {}
@@ -197,7 +202,7 @@ def main():
                      f"deleted={len(deleted)} found={len(dupes)} "
                      f"head_before={head} manifest={MANIFEST}\n")
         print(f"\n  manifest: {MANIFEST}")
-        print(f"  undo:     git -C '{VAULT}' checkout {head} -- '{INBOX}'")
+        print(f"  undo:     git -C '{VAULT_FS}' checkout {head} -- '{INBOX}'")
     return 0
 
 

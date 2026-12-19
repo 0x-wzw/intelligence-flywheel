@@ -36,7 +36,9 @@ from hermes_feeds import (
     write_health,
 )
 
-VAULT_PATH = Path("/Users/admin/Documents/Obsidian Vault")
+from vault_mcp_path import VaultPath
+
+VAULT_PATH = VaultPath("/Users/admin/Documents/Obsidian Vault")
 OUTPUT_DIR = VAULT_PATH / "Knowledge" / "00-Raw" / "podcasts"
 SEEN_FILE = Path.home() / ".hermes" / "podcast-seen.json"
 

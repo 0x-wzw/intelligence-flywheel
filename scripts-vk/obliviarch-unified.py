@@ -25,12 +25,19 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Optional
 
+from vault_mcp_path import VaultPath
+
 # ── Paths ──────────────────────────────────────────────────────────────
 
-VAULT_PATH = Path(os.environ.get(
+# A real filesystem path to the vault root is still needed for the hidden
+# .obliviarch/ state below; only visible vault markdown/JSON goes through MCP.
+_VAULT_ROOT_FS = Path(os.environ.get(
     "OBSIDIAN_VAULT_PATH",
     str(Path.home() / "Documents" / "Obsidian Vault"),
 ))
+VAULT_PATH = VaultPath(_VAULT_ROOT_FS)              # visible vault markdown via MCP
+# FS exception: ~/.hermes is a non-vault profile dir, so memory files stay on
+# the filesystem rather than routing through the vault MCP endpoint.
 HERMES_HOME = Path.home() / ".hermes"
 MEMORY_FILE = HERMES_HOME / "memories" / "MEMORY.md"
 USER_FILE = HERMES_HOME / "memories" / "USER.md"
@@ -38,8 +45,11 @@ WIKI_DIR = VAULT_PATH / "System" / "Wiki"
 WIKI_INDEX = WIKI_DIR / "index.md"
 WIKI_LOG = WIKI_DIR / "log.md"
 WIKI_SCHEMA = WIKI_DIR / "SCHEMA.md"
-OBLIVIARCH_DIR = VAULT_PATH / ".obliviarch"
 DAILY_PATH = VAULT_PATH / "Daily" / f"{date.today()}.md"
+# FS exception: .obliviarch/ is a HIDDEN vault dotfile directory. Obsidian's
+# REST/MCP API does not expose dotfiles, so all private JSON state (traces,
+# schemas, archetypes) must stay on the filesystem.
+OBLIVIARCH_DIR = _VAULT_ROOT_FS / ".obliviarch"
 
 # ── Stats ──────────────────────────────────────────────────────────────
 
@@ -61,6 +71,7 @@ def run_obliviarch_consolidation() -> dict:
         from obliviarch.engine import Obliviarch, ObliviarchConfig
 
         # Strip tags from traces before Lethe (Obliviarch doesn't support tags field)
+        # FS exception: hidden .obliviarch/ dotfile, invisible to MCP.
         trace_file = OBLIVIARCH_DIR / "episodic" / "traces.json"
         original_traces = None
         if trace_file.exists():
@@ -96,6 +107,7 @@ def get_obliviarch_stats() -> dict:
         sys.path.insert(0, str(HERMES_HOME / "skills" / "obliviarch"))
         from obliviarch.engine import Obliviarch, ObliviarchConfig
 
+        # FS exception: hidden .obliviarch/ dotfile state (not MCP-addressable).
         config = ObliviarchConfig(data_dir=str(OBLIVIARCH_DIR))
         engine = Obliviarch(config=config)
         engine.start()
@@ -107,7 +119,11 @@ def get_obliviarch_stats() -> dict:
 
 
 def read_obliviarch_data() -> dict:
-    """Read Obliviarch JSON files directly."""
+    """Read Obliviarch JSON files directly.
+
+    FS exception: every path here is under the hidden .obliviarch/ vault
+    dotfile directory, which Obsidian's REST/MCP API cannot address.
+    """
     data = {"archetypes": [], "schemas": [], "traces": []}
 
     arch_file = OBLIVIARCH_DIR / "archetypal" / "archetypes.json"
@@ -135,6 +151,8 @@ def read_obliviarch_data() -> dict:
 
 
 # ── Hermes Memory Integration ──────────────────────────────────────────
+# FS exception: MEMORY.md / USER.md live in ~/.hermes/memories, outside the
+# vault, so these remain filesystem I/O rather than MCP vault I/O.
 
 def read_memory() -> list[dict]:
     """Parse MEMORY.md into structured entries."""
@@ -431,7 +449,7 @@ def main() -> None:
     print(f"║  OBLIVIARCH UNIFIED — Memory Consolidation  ║")
     print(f"╚══════════════════════════════════════════════╝")
     print()
-    print(f"Vault: {VAULT_PATH}")
+    print(f"Vault: {_VAULT_ROOT_FS}")
     print()
 
     # Step 1: Read current Obliviarch data

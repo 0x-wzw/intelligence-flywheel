@@ -22,6 +22,13 @@ from typing import Optional
 from watchdog.observers import Observer
 from watchdog.events import FileSystemEventHandler, FileModifiedEvent, FileCreatedEvent
 
+from vault_mcp_path import VaultPath
+
+_SCRIPTS_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+from schema_inline import normalize as schema_normalize
+
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s | %(levelname)s | %(message)s",
@@ -30,10 +37,15 @@ logger = logging.getLogger("vault-sync")
 
 # ── Configuration ────────────────────────────────────────────────────
 
+# FS exception: watchdog needs a real filesystem path to schedule OS-level
+# watches and to derive event src_paths; the event stream itself stays local.
 VAULT_PATH = os.environ.get(
     "OBSIDIAN_VAULT_PATH",
     str(Path.home() / "Documents" / "Obsidian Vault"),
 )
+# Vault file content is read through MCP via VaultPath, not via watchdog paths.
+VAULT = VaultPath(VAULT_PATH)
+# FS exception: Hermes memory + sync log live outside the vault on disk.
 MEMORY_FILE = Path.home() / ".hermes" / "memories" / "MEMORY.md"
 SYNC_LOG = Path.home() / ".hermes" / "logs" / "vault-sync.log"
 
@@ -42,6 +54,11 @@ WATCH_DIRS = [
     "Daily/",
     "System/Wiki/",
     "Knowledge/",
+    "Inbox/",                       # Notion + other inbound agentic captures
+    "Work/",
+    "Personal/",
+    "Pulse/",                        # VM pulse pipeline writes here; schema backstop
+    "handoffs/",
     "Work/Business/MUI-Transformation/",
 ]
 
@@ -55,6 +72,20 @@ class VaultSyncHandler(FileSystemEventHandler):
         self._last_sync: float = 0
         self._debounce_seconds = 5  # Wait 5s after last change before syncing
 
+    def _normalize_schema(self, rel_path: str) -> None:
+        """Normalize a changed note to Schema v2 via MCP (neutral to the writer)."""
+        parts = Path(rel_path).parts
+        if any(p.startswith('.') for p in parts):
+            return
+        try:
+            text = VaultPath(rel_path).read_text(encoding='utf-8', errors='ignore')
+            new = schema_normalize(rel_path, text)
+            if new != text:
+                VaultPath(rel_path).write_text(new, encoding='utf-8')
+                logger.info(f"Schema-normalized {rel_path}")
+        except Exception as e:
+            logger.warning(f"Schema normalization skipped for {rel_path}: {e}")
+
     def on_modified(self, event: FileModifiedEvent | FileCreatedEvent) -> None:
         if event.is_directory:
             return
@@ -63,6 +94,7 @@ class VaultSyncHandler(FileSystemEventHandler):
 
         rel_path = os.path.relpath(event.src_path, VAULT_PATH)
         logger.info(f"Change detected: {rel_path}")
+        self._normalize_schema(rel_path)
 
         # Debounce: wait for quiet period before syncing
         now = time.time()
@@ -71,31 +103,21 @@ class VaultSyncHandler(FileSystemEventHandler):
         self._last_sync = now
 
         try:
-            self._sync_to_memory(rel_path, event.src_path)
+            self._sync_to_memory(rel_path)
         except Exception as e:
             logger.error(f"Sync failed for {rel_path}: {e}")
 
-    def _sync_to_memory(self, rel_path: str, full_path: str) -> None:
+    def _sync_to_memory(self, rel_path: str) -> None:
         """Sync a vault file change to MEMORY.md."""
         if not MEMORY_FILE.exists():
             return
 
-        # Read file content with macOS sandbox workaround
+        # Read the changed vault markdown through MCP (no direct file access).
         try:
-            with open(full_path) as f:
-                content = f.read()
-        except PermissionError:
-            # macOS sandbox: use terminal to read
-            import subprocess
-            try:
-                result = subprocess.run(
-                    ["cat", full_path],
-                    capture_output=True, text=True, timeout=5,
-                )
-                content = result.stdout
-            except Exception as e:
-                logger.warning(f"Could not read {rel_path} via subprocess: {e}")
-                return
+            content = VaultPath(rel_path).read_text()
+        except Exception as e:
+            logger.warning(f"Could not read {rel_path} via MCP: {e}")
+            return
 
         # Extract title from frontmatter or filename
         title = Path(rel_path).stem
@@ -108,7 +130,7 @@ class VaultSyncHandler(FileSystemEventHandler):
         timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
         entry = f"\n## § Vault Sync [{timestamp}]\n- File: `{rel_path}`\n- Title: {title}\n- Preview: {content[:200].strip()}\n"
 
-        # Append to sync log
+        # Append to sync log (FS exception: local log outside the vault).
         SYNC_LOG.parent.mkdir(parents=True, exist_ok=True)
         with open(SYNC_LOG, "a") as f:
             f.write(entry)

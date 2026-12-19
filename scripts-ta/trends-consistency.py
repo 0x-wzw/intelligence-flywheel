@@ -21,11 +21,12 @@ from datetime import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from trend_contract import VERTICALS, report_path, SYNTH_HEADING
+from vault_mcp_path import VaultPath
 
-VAULT = os.path.expanduser("~/Documents/Obsidian Vault")
-SYSTEM_DIR = os.path.join(VAULT, "System")
-TRENDS_DIR = os.path.join(VAULT, "Knowledge", "00-Raw", "trends")
-GEN_DIR = os.path.join(SYSTEM_DIR, "_generated")
+VAULT = VaultPath("/Users/admin/Documents/Obsidian Vault")
+SYSTEM_DIR = VAULT / "System"
+TRENDS_DIR = VAULT / "Knowledge" / "00-Raw" / "trends"
+GEN_DIR = SYSTEM_DIR / "_generated"
 
 # Ordered as the cron schedule runs them (early morning to late morning).
 ORDER = [
@@ -40,22 +41,22 @@ ORDER = [
 
 def _read_health(vertical_key: str):
     fname = VERTICALS[vertical_key]["health_file"]
-    path = os.path.join(SYSTEM_DIR, fname)
-    if not os.path.exists(path):
+    path = SYSTEM_DIR / fname
+    if not path.exists():
         return None
     try:
-        return json.loads(open(path, encoding="utf-8", errors="ignore").read())
+        return json.loads(path.read_text())
     except (json.JSONDecodeError, OSError):
         return None
 
 
 def _report_stats(vertical_key: str, day: str):
     """Return (exists, has_synthesis, article_count) for a report file."""
-    path = report_path(vertical_key, day)
-    if not os.path.exists(path):
+    path = VaultPath(report_path(vertical_key, day))
+    if not path.exists():
         return (False, False, 0)
     try:
-        text = open(path, encoding="utf-8", errors="ignore").read()
+        text = path.read_text()
     except OSError:
         return (True, False, 0)
     has_synth = SYNTH_HEADING in text
@@ -138,10 +139,8 @@ def save(day: str = None):
     # (A copy in Knowledge/00-Raw/trends/TODAY.md was removed 2026-10-10: it was a
     # byte-identical duplicate polluting the raw-capture tier, and the flywheel
     # treated it as an unprocessed capture. The canonical report is the dated file.)
-    os.makedirs(GEN_DIR, exist_ok=True)
-    dated = os.path.join(GEN_DIR, f"trends-consistency-{day}.md")
-    with open(dated, "w", encoding="utf-8") as f:
-        f.write(report)
+    dated = GEN_DIR / f"trends-consistency-{day}.md"
+    dated.write_text(report)
     latest = dated
 
     return latest, dated

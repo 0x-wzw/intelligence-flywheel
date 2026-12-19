@@ -18,8 +18,11 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+from hermes_feeds import frontmatter_block
+from vault_mcp_path import VaultPath
+
 HERMES = Path(os.path.expanduser("~/.hermes"))
-VAULT = Path(os.path.expanduser("~/Documents/Obsidian Vault"))
+VAULT = VaultPath("/Users/admin/Documents/Obsidian Vault")
 REPORTS = VAULT / "Knowledge" / "20-Reports"
 RAW = VAULT / "Knowledge" / "00-Raw"
 
@@ -46,6 +49,7 @@ def _load_env():
                     os.environ[k] = v
 
 
+# FS exception: Hermes CLI bot invocations are subprocess/network ops, not vault I/O.
 def run_bot(bot, message, timeout=300):
     """Invoke a bot profile for one turn, return its reply text."""
     _load_env()  # ensure OLLAMA_API_KEY etc. are present for the child CLI
@@ -79,7 +83,8 @@ def collect_observations(day):
         ("research/*-arxiv.md", "Research"),
     ]
     for glob, label in globs:
-        matches = sorted(RAW.glob(glob), key=lambda p: p.stat().st_mtime, reverse=True)
+        # rglob matches vault-relative paths, so prefix the pattern with RAW.
+        matches = sorted(RAW.rglob(f"{RAW}/{glob}"), key=lambda p: p.stat().st_mtime, reverse=True)
         if not matches:
             continue
         p = matches[0]
@@ -130,8 +135,13 @@ def main():
 
     # Write the OODA brief
     REPORTS.mkdir(parents=True, exist_ok=True)
-    fm = (f"---\ncreated: {day}\ntype: report\ndomain: knowledge\nstatus: draft\n"
-          f"tags: [report, ooda, mui, intelligence, ai-brains]\n---\n")
+    fm = frontmatter_block(
+        f"OODA Brief — {day}",
+        ["report", "ooda", "mui", "intelligence", "ai-brains"],
+        note_type="report",
+        status="draft",
+        domain="knowledge",
+    )
     body = [fm, f"# 🔄 OODA Brief — {day}\n",
             f"**Generated:** {datetime.now():%Y-%m-%d %H:%M}",
             f"**Loop:** Observe → Orient → Decide → Act (human-gated)\n",

@@ -35,7 +35,9 @@ FEED_URLS = [
 ]
 MAX_ITEMS = 30  # the feed holds ~50; take the freshest 30
 
-VAULT = Path("/Users/admin/Documents/Obsidian Vault")
+from vault_mcp_path import VaultPath
+
+VAULT = VaultPath("/Users/admin/Documents/Obsidian Vault")
 RAW = VAULT / "Knowledge" / "00-Raw"
 HEALTH_NAME = "venture-news"
 

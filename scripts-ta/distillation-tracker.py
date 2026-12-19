@@ -14,7 +14,9 @@ import re
 from datetime import datetime, timedelta
 from pathlib import Path
 
-VAULT_PATH = Path("/Users/admin/Documents/Obsidian Vault")
+from vault_mcp_path import VaultPath
+
+VAULT_PATH = VaultPath("/Users/admin/Documents/Obsidian Vault")
 OUTPUT_DIR = VAULT_PATH / "System" / "_generated"
 DASHBOARD_FILE = OUTPUT_DIR / "distillation-tracker.md"
 
@@ -213,14 +215,8 @@ def main():
     
     # Generate and write dashboard
     dashboard = generate_dashboard()
-    # Write via subprocess (macOS cron sandbox workaround)
-    import subprocess, tempfile
-    DASHBOARD_FILE.parent.mkdir(parents=True, exist_ok=True)
-    tmp = tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', delete=False, suffix='.md')
-    tmp.write(dashboard)
-    tmp.close()
-    subprocess.run(["cp", tmp.name, str(DASHBOARD_FILE)], check=True)
-    os.unlink(tmp.name)
+    # Write through MCP (replaces the temp-file + cp sandbox workaround).
+    DASHBOARD_FILE.write_text(dashboard)
     
     # Print status
     print("Distillation tracker update: " + str(DASHBOARD_FILE))

@@ -22,6 +22,8 @@ from __future__ import annotations
 import os
 import re
 
+from vault_mcp_path import VaultPath
+
 ITEM_RE = re.compile(r"^\s*[-*]\s+\[", re.M)   # re.M: these are line matches
 HEAD_RE = re.compile(r"^(#{1,6})\s+(.*)$")
 
@@ -88,26 +90,49 @@ def save_report(path, frontmatter: str, report: str) -> str:
 
     Returns a human-readable status string, as the previous save_local() did.
     """
-    path = str(path)
-    os.makedirs(os.path.dirname(path), exist_ok=True)
+    display = str(path)
     new_items = count_items(report)
 
-    if os.path.exists(path):
+    # VaultPath callers (all trend jobs) are written through MCP.
+    if isinstance(path, VaultPath):
+        target = path
+        existing = ""
+        if target.exists():
+            try:
+                existing = target.read_text()
+            except Exception:
+                existing = ""
+        if existing:
+            old_body = re.sub(r"\A---\n.*?\n---\n", "", existing, flags=re.S)
+            old_items = count_items(old_body)
+            merged = merge_bodies(old_body.strip(), report.strip())
+            total = count_items(merged)
+            target.write_text(frontmatter + merged)
+            if total == old_items and new_items <= old_items:
+                return f"Saved via MCP (no new items; kept {old_items}): {display}"
+            return (f"Saved via MCP (merged same-day run: {old_items} + {new_items} new "
+                    f"-> {total} unique): {display}")
+        target.write_text(frontmatter + report)
+        return f"Saved via MCP: {display}"
+
+    # FS exception: plain filesystem paths (non-vault callers) stay on disk.
+    os.makedirs(os.path.dirname(display), exist_ok=True)
+    if os.path.exists(display):
         try:
-            existing = open(path, encoding="utf-8", errors="ignore").read()
+            existing = open(display, encoding="utf-8", errors="ignore").read()
         except OSError:
             existing = ""
         old_body = re.sub(r"\A---\n.*?\n---\n", "", existing, flags=re.S)
         old_items = count_items(old_body)
         merged = merge_bodies(old_body.strip(), report.strip())
         total = count_items(merged)
-        with open(path, "w", encoding="utf-8") as fh:
+        with open(display, "w", encoding="utf-8") as fh:
             fh.write(frontmatter + merged)
         if total == old_items and new_items <= old_items:
-            return f"Saved locally (no new items; kept {old_items}): {path}"
+            return f"Saved locally (no new items; kept {old_items}): {display}"
         return (f"Saved locally (merged same-day run: {old_items} + {new_items} new "
-                f"-> {total} unique): {path}")
+                f"-> {total} unique): {display}")
 
-    with open(path, "w", encoding="utf-8") as fh:
+    with open(display, "w", encoding="utf-8") as fh:
         fh.write(frontmatter + report)
-    return f"Saved locally: {path}"
+    return f"Saved locally: {display}"

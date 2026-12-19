@@ -21,9 +21,11 @@ import urllib.request
 from datetime import date, datetime
 from pathlib import Path
 
+from vault_mcp_path import VaultPath
+
 ENV_PATH = Path.home() / ".hermes/.env"
 URL_FILE = Path.home() / ".hermes/logs/notion-daily-page-url.txt"
-HEALTH_FILE = Path("/Users/admin/Documents/Obsidian Vault/System/intelligence-publish-health.json")
+HEALTH_FILE = VaultPath("/Users/admin/Documents/Obsidian Vault") / "System" / "intelligence-publish-health.json"
 DASHBOARD = "https://intelligence.teoh.my/"
 
 
@@ -42,6 +44,7 @@ def load_env():
     return vals
 
 
+# FS exception: Telegram/Lark HTTP POSTs are network ops, not vault I/O.
 def http_post_json(url, body, headers=None, timeout=25):
     req = urllib.request.Request(
         url, data=json.dumps(body).encode(),

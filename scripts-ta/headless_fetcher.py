@@ -508,7 +508,7 @@ def _firecrawl_key():
 
 
 def firecrawl_scrape(url: str, timeout: int = 30) -> str:
-    """Scrape a URL via Firecrawl, returning clean markdown ('' on failure).
+    """Scrape a URL via Firecrawl v2, returning clean markdown ('' on failure).
 
     Requests BOTH 'markdown' (readable text) and 'links' (all rendered URLs).
     JS-heavy sites (Nike, a16z) populate the links array even when their
@@ -517,11 +517,17 @@ def firecrawl_scrape(url: str, timeout: int = 30) -> str:
     key = _firecrawl_key()
     if not key:
         return ""
+    try:
+        from firecrawl_credit_gate import credits_available
+        if not credits_available():
+            return ""
+    except ImportError:
+        pass
     import json as _json
     import urllib.request as _urlreq
     payload = _json.dumps({"url": url, "formats": ["markdown", "links"]}).encode()
     req = _urlreq.Request(
-        "https://api.firecrawl.dev/v1/scrape",
+        "https://api.firecrawl.dev/v2/scrape",
         data=payload,
         headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"},
         method="POST",
@@ -529,9 +535,8 @@ def firecrawl_scrape(url: str, timeout: int = 30) -> str:
     try:
         resp = _urlreq.urlopen(req, timeout=timeout)
         data = _json.loads(resp.read())
-        if data.get("success"):
-            d = data.get("data", {}) or {}
-            return (d.get("markdown", "") or "") + "\n" + "\n".join(d.get("links", []) or [])
+        d = data.get("data", data) or {}
+        return (d.get("markdown", "") or "") + "\n" + "\n".join(d.get("links", []) or [])
     except Exception:
         pass
     return ""

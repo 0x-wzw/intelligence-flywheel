@@ -19,11 +19,10 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+from vault_mcp_path import VaultPath
+
 SCRIPT = Path(__file__).parent / "vault_search_auto.py"
-HEALTH_FILE = (
-    Path.home()
-    / "Documents/Obsidian Vault/System/vault-semantic-index-health.json"
-)
+HEALTH_FILE = VaultPath("System/vault-semantic-index-health.json")
 
 # System Python has numpy + sentence-transformers pre-installed.
 # The Hermes venv (Python 3.11) does not have these ML packages.
@@ -34,7 +33,6 @@ def write_health(**fields) -> None:
     """Persist the health record, never letting a write error mask the real result."""
     payload = {"timestamp": datetime.now().isoformat(), **fields}
     try:
-        HEALTH_FILE.parent.mkdir(parents=True, exist_ok=True)
         HEALTH_FILE.write_text(json.dumps(payload, indent=2))
     except OSError as e:
         print(f"warning: could not write health file: {e}", file=sys.stderr)

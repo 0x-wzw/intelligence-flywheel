@@ -31,7 +31,7 @@ import re
 import sys
 from collections import Counter
 from datetime import datetime, timedelta
-from pathlib import Path
+from pathlib import Path  # non-vault log directory only
 from typing import Any, Dict, List, Set, Tuple
 
 _SCRIPTS_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -40,8 +40,9 @@ if _SCRIPTS_DIR not in sys.path:
 
 from bias_taxonomy import classify_source, classify_topics
 from hermes_feeds import frontmatter_block, parse_frontmatter, write_health
+from vault_mcp_path import VaultPath
 
-VAULT_PATH = Path("/Users/admin/Documents/Obsidian Vault")
+VAULT_PATH = VaultPath("/Users/admin/Documents/Obsidian Vault")
 RAW_DIR = VAULT_PATH / "Knowledge" / "00-Raw"
 OUTPUT_DIR = VAULT_PATH / "Knowledge" / "20-Reports"
 
@@ -171,7 +172,7 @@ def tokens(text: str) -> Set[str]:
     return {w for w in re.findall(r"[a-z]{3,}", text.lower()) if w not in STOPWORDS}
 
 
-def recent_files(days: int = LOOKBACK_DAYS) -> List[Path]:
+def recent_files(days: int = LOOKBACK_DAYS) -> List[VaultPath]:
     cutoff = datetime.now() - timedelta(days=days)
     candidates = list(RAW_DIR.glob("*.md"))
     for sub in SCAN_SUBDIRS:
@@ -185,7 +186,7 @@ def recent_files(days: int = LOOKBACK_DAYS) -> List[Path]:
             continue
         try:
             fm = parse_frontmatter(f.read_text(errors="ignore"))
-        except OSError:
+        except Exception:
             continue
         try:
             dt = datetime.strptime(fm.get("created", "")[:10], "%Y-%m-%d")
@@ -206,7 +207,7 @@ def extract_items(files: List[Path]) -> List[Dict[str, Any]]:
     for f in files:
         try:
             text = f.read_text(errors="ignore")
-        except OSError:
+        except Exception:
             continue
         for title, url in ITEM_RE.findall(text):
             title = re.sub(r"[*_`]", "", title).strip()
@@ -324,7 +325,7 @@ def score_all(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return sorted(items, key=lambda x: -x["total"])
 
 
-def generate_report(items: List[Dict[str, Any]], files: List[Path]) -> Tuple[str, Dict[str, Any]]:
+def generate_report(items: List[Dict[str, Any]], files: List[VaultPath]) -> Tuple[str, Dict[str, Any]]:
     now = datetime.now()
     iso_year, iso_week, _ = now.isocalendar()
 
@@ -455,7 +456,7 @@ Each item scores 0-5 on four axes (max 20):
     return report, stats
 
 
-def write_promotion_digest(signal: List[Dict[str, Any]]) -> Path:
+def write_promotion_digest(signal: List[Dict[str, Any]]) -> VaultPath:
     """Write a digest note citing high-signal items. Originals are never touched."""
     now = datetime.now()
     iso_year, iso_week, _ = now.isocalendar()

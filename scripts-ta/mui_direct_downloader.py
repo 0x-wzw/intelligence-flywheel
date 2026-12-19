@@ -17,6 +17,8 @@ from webdriver_manager.chrome import ChromeDriverManager
 
 # ── Configuration ────────────────────────────────────────────────────────
 
+# FS exception: the vault destination holds binary annual-report PDFs; raw
+# response bytes are written via write_bytes, which MCP cannot carry.
 VAULT = Path.home() / "Documents/Obsidian Vault/01-Investment Research"
 
 COMPANIES = {
@@ -115,11 +117,12 @@ def download_annual_report(driver: webdriver.Chrome, company: str, year: str, an
         part = f"_Part{i+1:02d}" if len(downloads) > 1 else ""
         filename = f"{company}_AR{year}{part}.pdf"
         
-        # Vault target
+        # FS exception: vault target directory for binary PDF downloads.
         vault_dir = VAULT / f"{company}-Group" / "Annual-Reports" / year
         vault_dir.mkdir(parents=True, exist_ok=True)
         output_path = vault_dir / filename
         
+        # FS exception: existence check on a binary PDF download target.
         if output_path.exists():
             print(f"  ⏭ {filename} already exists")
             saved_files.append(output_path)
@@ -138,6 +141,7 @@ def download_annual_report(driver: webdriver.Chrome, company: str, year: str, an
             resp = requests.get(dl["url"], headers=headers, cookies=cookies, allow_redirects=True, timeout=120)
             
             if resp.status_code == 200 and resp.content[:4] == b"%PDF":
+                # FS exception: binary PDF write (raw HTTP bytes), not vault text.
                 output_path.write_bytes(resp.content)
                 print(f"  ✅ Saved: {filename} ({len(resp.content)/1024:.0f} KB)")
                 saved_files.append(output_path)

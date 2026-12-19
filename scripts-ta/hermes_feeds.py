@@ -32,12 +32,14 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from vault_mcp_path import VaultPath
+
 try:
     import feedparser
 except ImportError:  # pragma: no cover - feedparser is a hard dependency
     feedparser = None
 
-VAULT_PATH = Path("/Users/admin/Documents/Obsidian Vault")
+VAULT_PATH = VaultPath("/Users/admin/Documents/Obsidian Vault")
 HEALTH_DIR = VAULT_PATH / "System"
 HERMES_HOME = Path.home() / ".hermes"
 

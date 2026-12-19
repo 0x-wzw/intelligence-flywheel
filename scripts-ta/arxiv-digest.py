@@ -46,7 +46,9 @@ try:
 except ImportError:
     feedparser = None
 
-VAULT_PATH = Path("/Users/admin/Documents/Obsidian Vault")
+from vault_mcp_path import VaultPath
+
+VAULT_PATH = VaultPath("/Users/admin/Documents/Obsidian Vault")
 OUTPUT_DIR = VAULT_PATH / "Knowledge" / "00-Raw" / "research"
 LOG_DIR = Path(os.path.expanduser("~/.hermes/logs"))
 LOG_DIR.mkdir(parents=True, exist_ok=True)
